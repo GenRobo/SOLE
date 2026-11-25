@@ -1,0 +1,642 @@
+From d32474ee95e4ab5c8abb4f810626a9c717e56645 Mon Sep 17 00:00:00 2001
+From: shivam-sood00 <shivam.sood@generalrobotics.company>
+Date: Fri, 23 Oct 2026 15:20:48 +0800
+Subject: [PATCH 1/2] Guard Cholesky against float32-indefinite Hessians with a
+ pivot floor
+
+Port of upstream PR #1488 (issue #1415) onto v3.11.0, after the 3.8.1
+backport on ooctipus/mujoco_warp@cholesky-pivot-floor-3.8.1. Adds a
+scale-relative mindiag pivot floor mirroring mju_cholFactor: unhealthy
+diagonals (non-finite, or finite but below sqrt(mindiag)) trigger an
+element-wise rebuild and floored refactorization; floored pivots become
+rank-deficient spring directions and are decoupled from trailing blocks.
+
+Guards all three factorizations in 3.11: the single-tile
+_update_gradient_cholesky (nv <= 32), the plain blocked factorize-solve,
+and the augmented blocked factorize-solve the Newton solver now uses for
+nv > 32. In the augmented one the right-hand side rides in a border
+column of the last block: the repair rebuilds it, and deficient rows keep
+it (scaled by the floored pivot) so the forward solution matches the
+plain solve. Its health check also skips the identity padding, whose
+pivot of 1 sits below the floor of any Hessian with max diag > 1/eps32
+and would otherwise send every stiff solve down the slow repair path.
+
+---
+ mujoco_warp/_src/block_cholesky.py      | 194 +++++++++++++++-
+ mujoco_warp/_src/block_cholesky_test.py | 296 ++++++++++++++++++++++++
+ mujoco_warp/_src/solver.py              |  15 +-
+ 3 files changed, 503 insertions(+), 2 deletions(-)
+ create mode 100644 mujoco_warp/_src/block_cholesky_test.py
+
+diff --git a/mujoco_warp/_src/block_cholesky.py b/mujoco_warp/_src/block_cholesky.py
+index 190a147a..77781dfb 100644
+--- a/mujoco_warp/_src/block_cholesky.py
++++ b/mujoco_warp/_src/block_cholesky.py
+@@ -14,15 +14,153 @@
+ # ==============================================================================
+ 
+ from functools import lru_cache
++from typing import Any
+ 
+ import warp as wp
+ 
++from mujoco_warp._src.types import MJ_MINVAL
++
++# float32 machine epsilon; the pivot floor is scaled relative to the matrix magnitude,
++# mirroring the mindiag argument of MuJoCo's mju_cholFactor (issue #1415)
++_FLOAT32_EPS = 1.1920929e-07
++
++# diagonal of the augmented border pivot, see the augmented factorize-solve below
++_AUGMENTED_BORDER_DIAG = 1.0e30
++
+ 
+ @wp.func
+ def solve_search_sums(grad: float, solution: float):
+   return wp.vec2(solution * solution, grad * solution)
+ 
+ 
++@wp.func
++def tile_diag_is_healthy(t: Any, size: int, floor: float) -> bool:
++  """Returns True if the leading size diagonal entries of tile t are finite and >= floor.
++
++  The factor diagonal is sqrt(pivot), so pass sqrt(mindiag). This catches rank
++  deficiency that factors to finite-but-garbage pivots without producing a NaN:
++  a pure non-finite scan misses those, and backends may return finite garbage
++  rather than NaN on indefinite input. Pass only the rows that hold real dofs:
++  identity padding has pivot 1, below the floor of any stiff Hessian.
++  """
++  healthy = bool(True)
++  for i in range(size):
++    if (not wp.isfinite(t[i, i])) or t[i, i] < floor:
++      healthy = False
++  return healthy
++
++
++@wp.func
++def cholesky_mindiag(A: wp.array2d[float], matrix_size: int) -> float:
++  """Scale-relative pivot floor for A: eps32 * max |diag(A)|, at least MJ_MINVAL."""
++  max_diag = float(0.0)
++  for i in range(matrix_size):
++    max_diag = wp.max(max_diag, wp.abs(A[i, i]))
++  return wp.max(_FLOAT32_EPS * max_diag, float(MJ_MINVAL))
++
++
++@wp.func
++def tile_load_elementwise(t: Any, A: wp.array2d[float], size: int):
++  """Reloads the leading size x size block of A into tile t element-wise."""
++  for a in range(size):
++    for b in range(size):
++      t[a, b] = A[a, b]
++
++
++@wp.func
++def rebuild_diagonal_block(t: Any, A: wp.array2d[float], U: wp.array2d[float], k: int, block_size: int):
++  """Reloads diagonal block A[k:k+bs, k:k+bs] into tile t.
++
++  Reapplies the Schur complement updates from the already-factorized block rows
++  of U element-wise.
++  """
++  for a in range(block_size):
++    for b in range(block_size):
++      s = A[k + a, k + b]
++      for r in range(k):
++        s -= U[r, k + a] * U[r, k + b]
++      t[a, b] = s
++
++
++@wp.func
++def rebuild_augmented_border(t: Any, rhs: Any, U: wp.array2d[float], k: int, border: int):
++  """Reapplies the right-hand-side border of the last diagonal block in tile t.
++
++  rebuild_diagonal_block reloads column `border` from A; in the augmented
++  factorization that column holds the right-hand side and its pivot the 1e30
++  border diagonal instead.
++  """
++  for a in range(border):
++    s = rhs[a, 0]
++    for r in range(k):
++      s -= U[r, k + a] * U[r, k + border]
++    t[a, border] = s
++  s = float(_AUGMENTED_BORDER_DIAG)
++  for r in range(k):
++    s -= U[r, k + border] * U[r, k + border]
++  t[border, border] = s
++
++
++@wp.func
++def tile_cholesky_floored_inplace(t: Any, size: int, mindiag: float, keep_col: int) -> wp.int64:
++  """In-place upper Cholesky of the leading size x size block of tile t.
++
++  Each pivot is floored at mindiag like MuJoCo's mju_cholFactor, so factorizing
++  a numerically indefinite matrix yields a finite factor instead of NaNs (#1415).
++
++  A floored pivot is treated as rank deficient: it is set to sqrt(mindiag) and
++  the remainder of its row is zeroed, decoupling the direction (a spring of
++  stiffness mindiag). Dividing the row by a floored pivot instead (as
++  mju_cholFactor does in float64) amplifies consecutive deficient rows
++  quadratically and overflows float32. Returns a bitmask of the deficient rows
++  so callers can decouple them from trailing blocks as well.
++
++  Column keep_col (or none, if it is negative) holds an augmented right-hand
++  side rather than a matrix column: a deficient row keeps it, divided by the
++  floored pivot, so the forward solution matches an unaugmented solve.
++
++  Element-wise and redundant across the block's threads; this is only correct
++  because every thread computes identical values in identical order.
++  """
++  deficient = wp.int64(0)
++  for j in range(size):
++    s = t[j, j]
++    for k in range(j):
++      s -= t[k, j] * t[k, j]
++    if s >= mindiag:
++      piv = wp.sqrt(s)
++      t[j, j] = piv
++      inv = 1.0 / piv
++      for i in range(j + 1, size):
++        s2 = t[j, i]
++        for k in range(j):
++          s2 -= t[k, j] * t[k, i]
++        t[j, i] = s2 * inv
++    else:  # small, negative or NaN pivot
++      deficient |= wp.int64(1) << wp.int64(j)
++      piv = wp.sqrt(mindiag)
++      t[j, j] = piv
++      for i in range(j + 1, size):
++        if i == keep_col:
++          s2 = t[j, i]
++          for k in range(j):
++            s2 -= t[k, j] * t[k, i]
++          t[j, i] = s2 / piv
++        else:
++          t[j, i] = 0.0
++  return deficient
++
++
++@wp.func
++def tile_zero_deficient_rows(t: Any, deficient: wp.int64, size: int, keep_col: int):
++  """Zeroes the rows of tile t flagged in the deficient bitmask, except column keep_col."""
++  for j in range(size):
++    if ((deficient >> wp.int64(j)) & wp.int64(1)) != wp.int64(0):
++      for i in range(size):
++        if i != keep_col:
++          t[j, i] = 0.0
++
++
+ @lru_cache(maxsize=None)
+ def _create_newton_decrement_func(matrix_size_static: int, vector_size_static: int):
+   @wp.func
+@@ -56,6 +194,10 @@ def create_blocked_cholesky_factorize_solve_func(block_size: int, matrix_size_st
+     """Block Cholesky factorization and solve while keeping the forward RHS live."""
+     rhs_tile = wp.tile_load(b, shape=(matrix_size_static, 1), offset=(0, 0), storage="shared", bounds_check=False)
+ 
++    # hoisted: same value for every diagonal block, O(n) once per matrix
++    mindiag = cholesky_mindiag(A, matrix_size)
++    sqrt_mindiag = wp.sqrt(mindiag)
++
+     for k in range(0, matrix_size, block_size):
+       end = k + block_size
+       rhs_view = wp.tile_view(rhs_tile, shape=(block_size, 1), offset=(k, 0))
+@@ -74,6 +216,18 @@ def create_blocked_cholesky_factorize_solve_func(block_size: int, matrix_size_st
+         wp.tile_matmul(wp.tile_transpose(U_block), y_block, rhs_view, alpha=-1.0)
+ 
+       wp.tile_cholesky_inplace(A_kk_tile, fill_mode="upper")
++
++      # float32 roundoff in the assembly of H can push its smallest eigenvalues
++      # negative when ||H|| is large; the unguarded factorization above then
++      # produces NaNs, or finite-but-garbage pivots below the mju_cholFactor-style
++      # floor. Detect either and refactor the block with a scale-relative
++      # per-pivot floor, cf. mju_cholFactor's mindiag (issue #1415). The rebuild
++      # is element-wise, so no cooperative tile op runs inside the branch.
++      deficient = wp.int64(0)
++      if not tile_diag_is_healthy(A_kk_tile, block_size, sqrt_mindiag):
++        rebuild_diagonal_block(A_kk_tile, A, U, k, block_size)
++        deficient = tile_cholesky_floored_inplace(A_kk_tile, block_size, mindiag, -1)
++
+       wp.tile_store(U, A_kk_tile, offset=(k, k), bounds_check=False, aligned=True)
+ 
+       wp.tile_lower_solve_inplace(wp.tile_transpose(A_kk_tile), rhs_view)
+@@ -93,6 +247,11 @@ def create_blocked_cholesky_factorize_solve_func(block_size: int, matrix_size_st
+           wp.tile_matmul(wp.tile_transpose(U_jk_tile), U_ji_tile, A_ki_tile, alpha=-1.0)
+ 
+         wp.tile_lower_solve_inplace(wp.tile_transpose(A_kk_tile), A_ki_tile)
++
++        # decouple rank-deficient rows from the trailing blocks (issue #1415)
++        if deficient != wp.int64(0):
++          tile_zero_deficient_rows(A_ki_tile, deficient, block_size, -1)
++
+         wp.tile_store(U, A_ki_tile, offset=(k, i), bounds_check=False, aligned=True)
+ 
+     for i in range(matrix_size - block_size, -1, -block_size):
+@@ -124,6 +283,9 @@ def _create_blocked_cholesky_augmented_factorize_solve_func(
+ ):
+   WITH_NEWTON_DECREMENT = with_newton_decrement
+   border_size = block_size - 1
++  # rows holding real dofs: the pivot health check skips the identity padding
++  # (and the border), whose pivot of 1 sits below the floor of a stiff Hessian
++  real_size = vector_size_static if with_newton_decrement else matrix_size_static - 1
+ 
+   @wp.func
+   def blocked_cholesky_augmented_factorize_solve_func(
+@@ -138,6 +300,10 @@ def _create_blocked_cholesky_augmented_factorize_solve_func(
+     """Factor A with b as an augmented border and reuse it as the forward solution."""
+     rhs_tile = wp.tile_zeros(shape=(matrix_size_static, 1), dtype=float, storage="shared")
+ 
++    # hoisted: same value for every diagonal block, O(n) once per matrix
++    mindiag = cholesky_mindiag(A, wp.static(real_size))
++    sqrt_mindiag = wp.sqrt(mindiag)
++
+     for k in range(0, matrix_size, block_size):
+       end = k + block_size
+       input_rhs = wp.tile_load(b, shape=(block_size, 1), offset=(k, 0), storage="shared", bounds_check=False)
+@@ -148,7 +314,7 @@ def _create_blocked_cholesky_augmented_factorize_solve_func(
+       if end == matrix_size:
+         wp.tile_assign(A_kk_tile, input_diagonal_rhs, offset=(0, border_size))
+         # Keep the augmented rank-one correction below float32 precision.
+-        A_kk_tile[border_size, border_size] = 1.0e30
++        A_kk_tile[border_size, border_size] = _AUGMENTED_BORDER_DIAG
+ 
+       for j in range(0, k, block_size):
+         U_block = wp.tile_load(
+@@ -157,6 +323,23 @@ def _create_blocked_cholesky_augmented_factorize_solve_func(
+         wp.tile_matmul(wp.tile_transpose(U_block), U_block, A_kk_tile, alpha=-1.0)
+ 
+       wp.tile_cholesky_inplace(A_kk_tile, fill_mode="upper")
++
++      # float32 roundoff in the assembly of H can push its smallest eigenvalues
++      # negative when ||H|| is large; the unguarded factorization above then
++      # produces NaNs, or finite-but-garbage pivots below the mju_cholFactor-style
++      # floor. Detect either and refactor the block with a scale-relative
++      # per-pivot floor (issue #1415). The last block also rebuilds its
++      # right-hand-side border, which a deficient row keeps (scaled by the floored
++      # pivot) so the forward solution matches the unaugmented solve.
++      deficient = wp.int64(0)
++      if not tile_diag_is_healthy(A_kk_tile, wp.clamp(wp.static(real_size) - k, 0, block_size), sqrt_mindiag):
++        rebuild_diagonal_block(A_kk_tile, A, U_out, k, block_size)
++        keep_col = int(-1)
++        if end == matrix_size:
++          rebuild_augmented_border(A_kk_tile, input_rhs, U_out, k, border_size)
++          keep_col = border_size
++        deficient = tile_cholesky_floored_inplace(A_kk_tile, block_size, mindiag, keep_col)
++
+       diagonal_border = wp.tile_view(A_kk_tile, shape=(border_size, 1), offset=(0, border_size))
+       if end == matrix_size:
+         wp.tile_assign(rhs_tile, diagonal_border, offset=(k, 0))
+@@ -179,6 +362,15 @@ def _create_blocked_cholesky_augmented_factorize_solve_func(
+           wp.tile_matmul(wp.tile_transpose(U_jk_tile), U_ji_tile, A_ki_tile, alpha=-1.0)
+ 
+         wp.tile_lower_solve_inplace(wp.tile_transpose(A_kk_tile), A_ki_tile)
++
++        # decouple rank-deficient rows from the trailing blocks, keeping the
++        # right-hand-side border of the last panel (issue #1415)
++        if deficient != wp.int64(0):
++          panel_keep_col = int(-1)
++          if i + block_size == matrix_size:
++            panel_keep_col = border_size
++          tile_zero_deficient_rows(A_ki_tile, deficient, block_size, panel_keep_col)
++
+         panel_border = wp.tile_view(A_ki_tile, shape=(block_size, 1), offset=(0, border_size))
+         if i + block_size == matrix_size:
+           wp.tile_assign(rhs_tile, panel_border, offset=(k, 0))
+diff --git a/mujoco_warp/_src/block_cholesky_test.py b/mujoco_warp/_src/block_cholesky_test.py
+new file mode 100644
+index 00000000..04f6db1c
+--- /dev/null
++++ b/mujoco_warp/_src/block_cholesky_test.py
+@@ -0,0 +1,296 @@
++# Copyright 2025 The Newton Developers
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++# ==============================================================================
++
++"""Tests for block_cholesky, in particular the pivot floor (issue #1415)."""
++
++import numpy as np
++import warp as wp
++from absl.testing import absltest
++
++from mujoco_warp._src.block_cholesky import create_blocked_cholesky_augmented_factorize_solve_newton_func
++from mujoco_warp._src.block_cholesky import create_blocked_cholesky_factorize_solve_func
++from mujoco_warp._src.solver import _update_gradient_cholesky
++
++_NV = 48
++_BLOCK = 16
++_NV_PLAIN = 24
++# augmented path: nv real dofs padded to a block multiple with room for the border
++_NV_AUG = 41
++_NV_AUG_PAD = 48
++_FLOAT32_EPS = 1.1920929e-07
++
++
++def _make_issue_hessian(nv: int, nefc: int, seed: int):
++  """Builds H = M + J' D J per issue #1415.
++
++  Rank-deficient stiff contact rows (large efc_D, ||J' D J|| ~ 1e8) leave the
++  tiny rigid-body modes of M (~3e-4, light bodies in a near-singular
++  configuration) in the null space of J. Assembled in float64 the matrix is SPD;
++  assembled in float32 the roundoff error (~ ||H|| * eps32) swamps the small
++  eigenvalues and the matrix becomes numerically indefinite.
++  """
++  rng = np.random.default_rng(seed)
++  q, _ = np.linalg.qr(rng.normal(size=(nv, nv)))
++  m_mat = (q * rng.uniform(3e-4, 1e-3, size=nv)) @ q.T
++  jac = rng.normal(size=(nefc, nv)) * 30.0
++  efc_d = rng.uniform(100.0, 2700.0, size=nefc)
++  h64 = m_mat + (jac.T * efc_d) @ jac
++  jf, df, mf = jac.astype(np.float32), efc_d.astype(np.float32), m_mat.astype(np.float32)
++  h32 = mf + (jf.T * df) @ jf
++  h32 = 0.5 * (h32 + h32.T)
++  return h64, h32
++
++
++def _make_spd(nv: int, seed: int):
++  rng = np.random.default_rng(seed)
++  chol = np.tril(rng.normal(size=(nv, nv))) + nv * np.eye(nv)
++  return (chol @ chol.T).astype(np.float32)
++
++
++@wp.kernel(module="unique")
++def _raw_tile_cholesky(
++  # In:
++  A: wp.array2d[float],
++  # Out:
++  out: wp.array2d[float],
++):
++  t = wp.tile_load(A, shape=(_NV, _NV), offset=(0, 0), storage="shared")
++  wp.tile_cholesky_inplace(t, fill_mode="upper")
++  wp.tile_store(out, t)
++
++
++@wp.kernel(module="unique", module_options={"enable_mathdx_gemm": False})
++def _blocked_factorize_solve(
++  # In:
++  A: wp.array2d[float],
++  b: wp.array2d[float],
++  # Out:
++  U: wp.array2d[float],
++  x: wp.array2d[float],
++):
++  wp.static(create_blocked_cholesky_factorize_solve_func(_BLOCK, _NV))(A, b, _NV, U, x)
++
++
++@wp.kernel(module="unique", module_options={"enable_mathdx_gemm": False})
++def _augmented_factorize_solve(
++  # In:
++  A: wp.array2d[float],
++  b: wp.array2d[float],
++  # Out:
++  U: wp.array2d[float],
++  search: wp.array2d[float],
++  sums: wp.array[wp.vec2],
++):
++  sums[0] = wp.static(create_blocked_cholesky_augmented_factorize_solve_newton_func(_BLOCK, _NV_AUG_PAD, _NV_AUG))(
++    A, b, _NV_AUG_PAD, U, search
++  )
++
++
++def _run_blocked(h32: np.ndarray, b: np.ndarray):
++  a_wp = wp.array(h32, dtype=float)
++  b_wp = wp.array(b.reshape(_NV, 1).astype(np.float32), dtype=float)
++  u_wp = wp.zeros((_NV, _NV), dtype=float)
++  x_wp = wp.zeros((_NV, 1), dtype=float)
++  wp.launch_tiled(_blocked_factorize_solve, dim=(1,), inputs=[a_wp, b_wp], outputs=[u_wp, x_wp], block_dim=32)
++  wp.synchronize()
++  return u_wp.numpy(), x_wp.numpy()[:, 0]
++
++
++def _pad_identity(h: np.ndarray, size: int) -> np.ndarray:
++  """Pads h with the identity, as solver._padding_h does for the blocked path."""
++  padded = np.eye(size, dtype=np.float32)
++  padded[: h.shape[0], : h.shape[1]] = h
++  return padded
++
++
++def _run_augmented(h32: np.ndarray, grad: np.ndarray):
++  """Runs the solver's blocked Newton path; returns (U, x = H^-1 grad, sums)."""
++  a_wp = wp.array(_pad_identity(h32, _NV_AUG_PAD), dtype=float)
++  b = np.zeros((_NV_AUG_PAD, 1), dtype=np.float32)
++  b[:_NV_AUG, 0] = grad
++  b_wp = wp.array(b, dtype=float)
++  u_wp = wp.zeros((_NV_AUG_PAD, _NV_AUG_PAD), dtype=float)
++  search_wp = wp.zeros((_NV_AUG, 1), dtype=float)
++  sums_wp = wp.zeros(1, dtype=wp.vec2)
++  wp.launch_tiled(
++    _augmented_factorize_solve, dim=(1,), inputs=[a_wp, b_wp], outputs=[u_wp, search_wp, sums_wp], block_dim=32
++  )
++  wp.synchronize()
++  return u_wp.numpy(), -search_wp.numpy()[:, 0], sums_wp.numpy()[0]
++
++
++class BlockCholeskyTest(absltest.TestCase):
++  def test_blocked_cholesky_well_conditioned(self):
++    """Blocked factorize+solve matches a float64 reference solve."""
++    h = _make_spd(_NV, seed=1)
++    b = np.linspace(-1.0, 1.0, _NV)
++    u, x = _run_blocked(h, b)
++    x_ref = np.linalg.solve(h.astype(np.float64), b)
++    rel = np.linalg.norm(x - x_ref) / np.linalg.norm(x_ref)
++    self.assertLess(rel, 1.0e-5, f"well-conditioned solve rel err {rel:.3e}")
++    u_ref = np.linalg.cholesky(h.astype(np.float64)).T
++    rel_u = np.abs(np.triu(u) - u_ref).max() / np.abs(u_ref).max()
++    self.assertLess(rel_u, 1.0e-5, f"well-conditioned factor rel err {rel_u:.3e}")
++
++  def test_blocked_cholesky_float32_indefinite_no_nan(self):
++    """Pivot floor regression test for issue #1415.
++
++    Before the fix, factorizing a Hessian that float32 roundoff made
++    numerically indefinite produced NaNs in the factor (sqrt of a negative
++    pivot) which propagated through qfrc_constraint -> qacc -> qpos. With the
++    scale-relative pivot floor the factor and solution stay finite and bounded;
++    deficient directions respond like springs of stiffness ~eps32 * ||H||.
++    """
++    h64, h32 = _make_issue_hessian(_NV, nefc=40, seed=3)
++
++    # precondition: SPD in float64, numerically indefinite in float32
++    self.assertGreater(np.linalg.eigvalsh(h64).min(), 0.0)
++    eigmin32 = np.linalg.eigvalsh(h32.astype(np.float64)).min()
++    self.assertLess(eigmin32, 0.0, "test matrix must be float32-indefinite")
++
++    # demonstrate the pathology: the unguarded tile cholesky (the pre-fix code
++    # path) produces NaNs on this matrix
++    a_wp = wp.array(h32, dtype=float)
++    out_wp = wp.zeros((_NV, _NV), dtype=float)
++    wp.launch_tiled(_raw_tile_cholesky, dim=(1,), inputs=[a_wp], outputs=[out_wp], block_dim=32)
++    wp.synchronize()
++    self.assertFalse(
++      np.isfinite(np.triu(out_wp.numpy())).all(),
++      "unguarded tile_cholesky no longer NaNs; the guard in block_cholesky may be redundant",
++    )
++
++    # the guarded blocked factorize+solve stays finite and bounded
++    b = np.linspace(-1.0, 1.0, _NV)
++    u, x = _run_blocked(h32, b)
++    self.assertTrue(np.isfinite(np.triu(u)).all(), "factor contains non-finite values")
++    self.assertTrue(np.isfinite(x).all(), "solution contains non-finite values")
++    # loose runaway guard: an unguarded cascade overflows float32 (~1e38) while
++    # the floored solve responds at worst like 1/mindiag per deficient direction
++    self.assertLess(np.abs(x).max(), 1.0 / _FLOAT32_EPS, "solution magnitude indicates a pivot cascade")
++
++  def test_update_gradient_cholesky_indefinite_no_nan(self):
++    """The nv <= 32 single-tile solver path is also protected (issue #1415)."""
++    h64, h32 = _make_issue_hessian(_NV_PLAIN, nefc=18, seed=5)
++    self.assertLess(np.linalg.eigvalsh(h32.astype(np.float64)).min(), 0.0)
++
++    kernel = _update_gradient_cholesky(_NV_PLAIN)
++    grad = np.linspace(-1.0, 1.0, _NV_PLAIN).astype(np.float32)
++    grad_wp = wp.array(grad.reshape(1, _NV_PLAIN), dtype=float)
++    changed_wp = wp.ones(1, dtype=int)
++    done_wp = wp.zeros(1, dtype=bool)
++    search_wp = wp.zeros((1, _NV_PLAIN), dtype=float)
++    search_dot_wp = wp.zeros(1, dtype=float)
++    decrement_wp = wp.zeros(1, dtype=float)
++
++    def solve(h):
++      h_wp = wp.array(h.reshape(1, _NV_PLAIN, _NV_PLAIN), dtype=float)
++      wp.launch_tiled(
++        kernel,
++        dim=1,
++        inputs=[grad_wp, h_wp, changed_wp, done_wp],
++        outputs=[search_wp, search_dot_wp, decrement_wp],
++        block_dim=32,
++      )
++      wp.synchronize()
++      return -search_wp.numpy()[0]
++
++    x = solve(h32)
++    self.assertTrue(np.isfinite(x).all(), "search contains non-finite values")
++
++    # a well-conditioned matrix through the same kernel still matches numpy
++    h_spd = _make_spd(_NV_PLAIN, seed=1)
++    x2 = solve(h_spd)
++    x2_ref = np.linalg.solve(h_spd.astype(np.float64), grad.astype(np.float64))
++    rel = np.linalg.norm(x2 - x2_ref) / np.linalg.norm(x2_ref)
++    self.assertLess(rel, 1.0e-5, f"well-conditioned search rel err {rel:.3e}")
++
++
++class AugmentedBlockCholeskyTest(absltest.TestCase):
++  """The nv > 32 solver path factors H with grad as an augmented border."""
++
++  def test_augmented_well_conditioned(self):
++    """Matches numpy, including a stiff but SPD Hessian whose padding pivots sit below the floor."""
++    grad = np.linspace(-1.0, 1.0, _NV_AUG).astype(np.float32)
++    for scale in (1.0, 1.0e6):
++      h = _make_spd(_NV_AUG, seed=2) * np.float32(scale)
++      _, x, sums = _run_augmented(h, grad)
++      x_ref = np.linalg.solve(h.astype(np.float64), grad.astype(np.float64))
++      rel = np.linalg.norm(x - x_ref) / np.linalg.norm(x_ref)
++      self.assertLess(rel, 1.0e-5, f"scale {scale:g}: augmented solve rel err {rel:.3e}")
++      np.testing.assert_allclose(sums[1], grad @ x_ref, rtol=1.0e-4)
++
++  def test_augmented_float32_indefinite_no_nan(self):
++    """The guarded augmented path stays finite and matches the guarded plain path."""
++    h64, h32 = _make_issue_hessian(_NV_AUG, nefc=34, seed=7)
++    self.assertGreater(np.linalg.eigvalsh(h64).min(), 0.0)
++    self.assertLess(np.linalg.eigvalsh(h32.astype(np.float64)).min(), 0.0)
++
++    grad = np.linspace(-1.0, 1.0, _NV_AUG).astype(np.float32)
++    u, x, sums = _run_augmented(h32, grad)
++    self.assertTrue(np.isfinite(np.triu(u)).all(), "factor contains non-finite values")
++    self.assertTrue(np.isfinite(x).all(), "solution contains non-finite values")
++    self.assertTrue(np.isfinite(sums).all(), "newton decrement contains non-finite values")
++    self.assertLess(np.abs(x).max(), 1.0 / _FLOAT32_EPS, "solution magnitude indicates a pivot cascade")
++
++    # the border keeps the forward solution of deficient rows, so the augmented
++    # solve agrees with the plain factorize-solve of the same padded matrix
++    b = np.zeros(_NV, dtype=np.float32)
++    b[:_NV_AUG] = grad
++    _, x_plain = _run_blocked(_pad_identity(h32, _NV), b)
++    np.testing.assert_allclose(x, x_plain[:_NV_AUG], rtol=1.0e-3, atol=1.0e-3 * np.abs(x_plain).max())
++
++
++class BlockCholeskyHealthyPivotTest(absltest.TestCase):
++  """Finite-but-garbage pivots must also trigger the floored repair.
++
++  Rank deficiency can factor to FINITE garbage pivots without a NaN. A pure
++  non-finite scan misses them; and on backends whose indefinite-input behavior
++  is finite garbage rather than NaN, the health check is the only trigger.
++  """
++
++  def test_finite_but_rank_deficient_pivot_triggers_repair(self):
++    # SPD with one eigenvalue positive but far below mindiag = eps32 * max|diag|:
++    # the unguarded factorization is FINITE (no NaN) with a garbage-small pivot,
++    # so a NaN-only detection never fires.
++    diag = np.full(_NV, 1.0e8, dtype=np.float64)
++    diag[-1] = 1.0e-12
++    unguarded = np.linalg.cholesky(np.diag(diag)).T
++    self.assertTrue(np.isfinite(unguarded).all())
++    mindiag = float(np.finfo(np.float32).eps) * 1.0e8
++    self.assertLess(float(unguarded[-1, -1]), mindiag**0.5)
++
++    h32 = np.diag(diag).astype(np.float32)
++    b = np.ones(_NV, dtype=np.float64)
++    u, x = _run_blocked(h32, b)
++    self.assertTrue(np.isfinite(x).all(), "repair did not run on finite garbage pivot")
++    # the floored pivot must be present in the factor (>= sqrt(mindiag)), and the
++    # floored row behaves as a stiffness-mindiag spring: bounded, not ~1e12
++    self.assertGreaterEqual(float(u[-1, -1]), mindiag**0.5 * 0.99)
++    self.assertLess(float(np.abs(x[-1])), 2.0 / mindiag)
++
++  def test_augmented_finite_but_rank_deficient_pivot_triggers_repair(self):
++    diag = np.full(_NV_AUG, 1.0e8, dtype=np.float64)
++    diag[-1] = 1.0e-12
++    mindiag = float(np.finfo(np.float32).eps) * 1.0e8
++    _, x, _ = _run_augmented(np.diag(diag).astype(np.float32), np.ones(_NV_AUG, dtype=np.float32))
++    self.assertTrue(np.isfinite(x).all(), "repair did not run on finite garbage pivot")
++    np.testing.assert_allclose(x[:-1], 1.0e-8, rtol=1.0e-5)
++    # the deficient direction responds as a stiffness-mindiag spring
++    np.testing.assert_allclose(x[-1], 1.0 / mindiag, rtol=1.0e-3)
++
++
++if __name__ == "__main__":
++  wp.init()
++  absltest.main()
+diff --git a/mujoco_warp/_src/solver.py b/mujoco_warp/_src/solver.py
+index 09006179..a6f53ad7 100644
+--- a/mujoco_warp/_src/solver.py
++++ b/mujoco_warp/_src/solver.py
+@@ -25,9 +25,13 @@ from mujoco_warp._src import math
+ from mujoco_warp._src import smooth
+ from mujoco_warp._src import support
+ from mujoco_warp._src import types
++from mujoco_warp._src.block_cholesky import cholesky_mindiag
+ from mujoco_warp._src.block_cholesky import create_blocked_cholesky_augmented_factorize_solve_newton_func
+ from mujoco_warp._src.block_cholesky import create_blocked_cholesky_factorize_solve_func
+ from mujoco_warp._src.block_cholesky import create_blocked_cholesky_solve_newton_func
++from mujoco_warp._src.block_cholesky import tile_cholesky_floored_inplace
++from mujoco_warp._src.block_cholesky import tile_diag_is_healthy
++from mujoco_warp._src.block_cholesky import tile_load_elementwise
+ from mujoco_warp._src.block_cholesky import solve_search_sums
+ from mujoco_warp._src.types import InverseContext
+ from mujoco_warp._src.types import OverflowType
+@@ -2799,8 +2803,17 @@ def _update_gradient_cholesky(tile_size: int, skip_noflip: bool = False):
+       if state_changed_count_in[worldid] == 0:
+         return
+ 
+-    mat_tile = wp.tile_load(h_in[worldid], shape=(TILE_SIZE, TILE_SIZE))
++    mat_tile = wp.tile_load(h_in[worldid], shape=(TILE_SIZE, TILE_SIZE), storage="shared")
+     wp.tile_cholesky_inplace(mat_tile, fill_mode="upper")
++
++    # a float32-roundoff-indefinite Hessian makes the unguarded factorization
++    # produce NaNs, or finite-but-garbage pivots below the mju_cholFactor-style
++    # floor: detect either and refactor with a per-pivot floor (issue #1415)
++    mindiag = cholesky_mindiag(h_in[worldid], TILE_SIZE)
++    if not tile_diag_is_healthy(mat_tile, TILE_SIZE, wp.sqrt(mindiag)):
++      tile_load_elementwise(mat_tile, h_in[worldid], TILE_SIZE)
++      tile_cholesky_floored_inplace(mat_tile, TILE_SIZE, mindiag, -1)
++
+     input_tile = wp.tile_load(ctx_grad_in[worldid], shape=TILE_SIZE)
+     output_tile = wp.tile_cholesky_solve(mat_tile, input_tile, fill_mode="upper")
+     sums = wp.tile_reduce(wp.add, wp.tile_map(solve_search_sums, input_tile, output_tile))[0]
+-- 
+2.43.0
+

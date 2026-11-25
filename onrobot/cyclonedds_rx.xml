@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Added to cyclonedds_lo.xml for the processes that RECEIVE the LiDAR sweeps (robot_loop.py, perception_check.py;
+     ros_env.sh, only when net.core.rmem_max allows it: setup_robot.sh sets 8 MB each boot). A sweep is ~0.5 MB arriving
+     as one burst on loopback; on the kernel's 208 kB default socket buffer the burst overflows in ~1-5 % of sweeps
+     (/proc/net/snmp RcvbufErrors), and CycloneDDS repairs the lost fragments only on its next ~100 ms cycle: the sweep
+     reaches the encoder 100 (or 200) ms late. Cyclone 0.7 (foxy) and 0.10 both refuse to start when this minimum is
+     above rmem_max: never use it without the sysctl. The name is 0.7's (0.10 reads it as the deprecated form of SocketReceiveBufferSize[@min]). -->
+<CycloneDDS xmlns="https://cdds.io/config">
+  <Domain id="any">
+    <Internal>
+      <MinimumSocketReceiveBufferSize>4MB</MinimumSocketReceiveBufferSize>
+    </Internal>
+  </Domain>
+</CycloneDDS>

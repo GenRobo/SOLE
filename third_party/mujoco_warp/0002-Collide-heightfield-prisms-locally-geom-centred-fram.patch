@@ -1,0 +1,120 @@
+From 825b74c9bd8f9e22b297e6d33ee43d9f7c73ed72 Mon Sep 17 00:00:00 2001
+From: shivam-sood00 <shivam.sood@generalrobotics.company>
+Date: Thu, 29 Oct 2026 11:57:49 +0800
+Subject: [PATCH 2/2] Collide heightfield prisms locally: geom-centred frame,
+ fixed depth below the surface
+
+Stock heightfield collision builds every prism from the global base
+(-size[3]) to the surface and runs GJK/EPA in hfield coordinates. On a
+large terrain (84 x 100 m at 2.5 cm, 3 m of relief) the prisms are metres
+tall and one cell wide and the coordinates reach tens of metres, and
+float32 GJK/EPA returned wrong depths and normals: robots launched into
+NaN. A base of ~0 (Newton converts heightfields with size_base 1e-4)
+also left the lowest ground as 0.1 mm slabs that small spheres fell
+through.
+
+Collide in a frame at the other geom's xy, and give each prism a fixed
+depth below its lowest top vertex (MJW_HFIELD_PRISM_DEPTH, default
+0.2 m; <= 0 restores the global base).
+
+---
+ mujoco_warp/_src/collision_convex.py | 27 ++++++++++++++++++++++-----
+ pyproject.toml                       |  2 +-
+ 2 files changed, 23 insertions(+), 6 deletions(-)
+
+diff --git a/mujoco_warp/_src/collision_convex.py b/mujoco_warp/_src/collision_convex.py
+index 91ed25b8..392470af 100644
+--- a/mujoco_warp/_src/collision_convex.py
++++ b/mujoco_warp/_src/collision_convex.py
+@@ -13,6 +13,7 @@
+ # limitations under the License.
+ # ==============================================================================
+ 
++import os
+ from typing import Tuple
+ 
+ import warp as wp
+@@ -54,6 +55,11 @@ from mujoco_warp._src.warp_util import event_scope
+ # TODO(team): improve compile time to enable backward pass
+ wp.set_module_options({"enable_backward": False, "default_grid_stride": False})
+ 
++# depth of each heightfield prism below its lowest top vertex, replacing the global base -size[3]: a prism
++# from the base to the surface is metres tall and 1-2 cells wide on a large terrain, which float32 GJK/EPA
++# resolves into wrong depths and normals; <= 0 keeps MuJoCo's global base
++HFIELD_PRISM_DEPTH = float(os.environ.get("MJW_HFIELD_PRISM_DEPTH", "0.2"))
++
+ vec_maxconpair = wp.types.vector(length=MJ_MAXCONPAIR, dtype=float)
+ mat_maxconpair = wp.types.matrix(shape=(MJ_MAXCONPAIR, 3), dtype=float)
+ 
+@@ -355,6 +361,11 @@ def ccd_hfield_kernel_builder(
+     geom2.pos = hf_matT @ (geom2.pos - hf_pos)
+     geom2.rot = hf_matT @ geom2.rot
+ 
++    # collide in a frame at geom2's xy: hfield coordinates reach tens of metres on a large terrain, which
++    # float32 GJK/EPA cannot resolve to the millimetre depths of a contact
++    org = wp.vec3(geom2.pos[0], geom2.pos[1], 0.0)
++    geom2.pos = geom2.pos - org
++
+     # geom1 has identity pose
+     geom1.pos = wp.vec3(0.0, 0.0, 0.0)
+     geom1.rot = wp.identity(n=3, dtype=float)
+@@ -418,8 +429,8 @@ def ccd_hfield_kernel_builder(
+ 
+       # pre-initialize first 2 vertices
+       for init_i in range(2):
+-        x = dx * float(cmin) - size[0]
+-        y = dy * float(r + dr[init_i]) - size[1]
++        x = dx * float(cmin) - size[0] - org[0]
++        y = dy * float(r + dr[init_i]) - size[1] - org[1]
+         z = hfield_data[adr + (r + dr[init_i]) * ncol + cmin] * size[2] + margin
+ 
+         prism[0] = prism[1]
+@@ -444,8 +455,8 @@ def ccd_hfield_kernel_builder(
+             break
+ 
+           # add vert
+-          x = dx * float(c) - size[0]
+-          y = dy * float(r + dr[i]) - size[1]
++          x = dx * float(c) - size[0] - org[0]
++          y = dy * float(r + dr[i]) - size[1] - org[1]
+           z = hfield_data[adr + (r + dr[i]) * ncol + c] * size[2] + margin
+ 
+           prism[0] = prism[1]
+@@ -463,6 +474,12 @@ def ccd_hfield_kernel_builder(
+           if prism[3, 2] < zmin and prism[4, 2] < zmin and prism[5, 2] < zmin:
+             continue
+ 
++          if wp.static(HFIELD_PRISM_DEPTH > 0.0):
++            zbottom = wp.min(wp.min(prism[3, 2], prism[4, 2]), prism[5, 2]) - wp.static(HFIELD_PRISM_DEPTH)
++            prism[0, 2] = zbottom
++            prism[1, 2] = zbottom
++            prism[2, 2] = zbottom
++
+           geom1.polyvert = prism
+ 
+           # prism center
+@@ -499,7 +516,7 @@ def ccd_hfield_kernel_builder(
+ 
+           # transform contact to global frame
+           pos_local = 0.5 * (w1 + w2)
+-          pos = hf_mat @ pos_local + hf_pos
++          pos = hf_mat @ (pos_local + org) + hf_pos
+           hfield_contact_pos[count, 0] = pos[0]
+           hfield_contact_pos[count, 1] = pos[1]
+           hfield_contact_pos[count, 2] = pos[2]
+diff --git a/pyproject.toml b/pyproject.toml
+index fca08a5f..27442c13 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
+ 
+ [project]
+ name="mujoco-warp"
+-version = "3.15.0"
++version = "3.15.0+pivotfloor.hfprism"
+ # TODO(team): create a distribution list
+ authors = [
+     {name = "Newton Developers", email = "mujoco@deepmind.com"},
+-- 
+2.43.0
+

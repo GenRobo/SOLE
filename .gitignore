@@ -1,0 +1,12 @@
+# local environment and generated files (anchored: tests/data/ is part of the repo)
+/.venv
+/IsaacLab
+/data
+/logs
+/runs
+/deploy
+__pycache__/
+*.pyc
+*.pt
+*.onnx
+.ruff_cache/
