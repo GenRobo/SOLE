@@ -15,6 +15,8 @@ import multiprocessing as mp
 import os
 import sys
 import time
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
@@ -77,8 +79,15 @@ def main():
         for e in range(a.episodes)
     ]
     t0 = time.time()
-    with mp.get_context("spawn").Pool(a.workers, initializer=_init, initargs=(a.bundle, opt)) as pool:
-        res = pool.map(_job, jobs, chunksize=1)
+    # an executor, not multiprocessing.Pool: a worker that dies or fails to start breaks it and the run stops with an
+    # error, where Pool would start replacements without end
+    try:
+        with ProcessPoolExecutor(
+            a.workers, mp_context=mp.get_context("spawn"), initializer=_init, initargs=(a.bundle, opt)
+        ) as ex:
+            res = list(ex.map(_job, jobs))
+    except BrokenProcessPool as e:
+        sys.exit(f"sim2sim: a worker process died or failed to start ({e}); its error is printed above")
     print(
         f"{a.bundle}: sim2sim, {len(jobs)} episodes in {time.time() - t0:.0f} s; sensors {a.sensors}, map latency "
         f"{a.map_latency} steps, actuation delay {a.delay_ms} ms, soles {task['collision']}; terrain "
