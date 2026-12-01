@@ -1,0 +1,322 @@
+/* APEX look (after marmotlab.github.io/APEX), layered over style.css + sole.css + play.css.
+   Nerfies/Bulma conventions: a full-width video hero with the title over it, then a centered publication block
+   (Google Sans title, blue author links, a colored venue line, dark pill buttons), then sections in alternating
+   white and #fafafa bands with centered titles, and figures in white boxes. SOLE's teal replaces APEX's green.
+   The reading column (sole.css "reading pass": ~72 characters, 17 px) is kept. */
+:root {
+  --ap-display: "Google Sans", "Noto Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --ap-body: "Noto Sans", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --ap-title: #363636;      /* Bulma title + dark button */
+  --ap-text: #4a4a4a;       /* Bulma body text */
+  --ap-muted: #666666;
+  --ap-band: #fafafa;
+  --ap-panel: #f5f5f5;
+  --ap-border: #e3e3e3;
+  --ap-link: hsl(204, 86%, 45%);  /* author links: Nerfies blue, a step darker for contrast on white */
+  --ap-teal: #16806b;       /* SOLE "holds" */
+  --ap-teal-ink: #0f6656;
+  --ap-tint: rgba(22, 128, 107, 0.16);
+  --ap-box: 0 0.5em 1em -0.125em rgba(10, 10, 10, 0.1), 0 0 0 1px rgba(10, 10, 10, 0.02);
+  --ap-media: 0 2px 12px rgba(22, 128, 107, 0.15), 0 0 0 1px rgba(10, 10, 10, 0.03);
+
+  /* the base tokens, moved to the Bulma neutrals */
+  --bg: #ffffff;
+  --bg-alt: #f5f5f5;
+  --panel: #ffffff;
+  --paper: #ffffff;
+  --ink: var(--ap-title);
+  --ink-soft: var(--ap-text);
+  --ink-faint: #6b6b6b;
+  --line: #e3e3e3;
+  --hl: var(--ap-teal);
+  --radius: 8px;
+  --card-shadow: var(--ap-box);
+  --sans: var(--ap-body);
+  --serif: var(--ap-display);
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+
+body { background: #ffffff; color: var(--ap-text); font-family: var(--ap-body); }
+a { color: var(--ap-link); }
+h1, h2, h3 { font-family: var(--ap-display); color: var(--ap-title); letter-spacing: 0; }
+h2::after { content: none; display: none; }
+
+/* hero: the escalator (simulation, phone + SOLE-encoder, top view) then the outdoor walk; the whole first screen as on
+   APEX (100vh, cover, centred), the title over the upper third ---------------------------------------------------- */
+.hv { position: relative; height: 100vh; height: 100svh; min-height: 480px; overflow: hidden; background: #1d2622; color: #fff; }
+/* anchored right: the top view's SOLE-encoder, depth and LiDAR column sits at the right edge; a 16:10 screen trims the left */
+.hv-video { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: cover; object-position: 100% 50%; }
+.hv::before { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background:
+    radial-gradient(ellipse 66% 46% at 50% 30%, rgba(12, 20, 28, 0.62), rgba(12, 20, 28, 0) 74%),
+    linear-gradient(180deg, rgba(12, 20, 28, 0.55) 0%, rgba(12, 20, 28, 0.2) 48%, rgba(12, 20, 28, 0.04) 66%, rgba(12, 20, 28, 0.34) 100%); }
+.hv-links { position: absolute; z-index: 3; top: 16px; right: max(16px, env(safe-area-inset-right, 0px)); display: flex; gap: 2px; padding: 4px;
+  border-radius: 999px; background: rgba(16, 22, 28, 0.5); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.hv-links a { color: #fff; text-decoration: none; font: 500 16px/1 var(--ap-display); padding: 10px 16px; border-radius: 999px; transition: background 0.15s; }
+.hv-links a:hover { background: rgba(255, 255, 255, 0.18); }
+.hv-title { position: absolute; z-index: 2; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+  padding-top: clamp(96px, 17svh, 200px); padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  text-align: center; pointer-events: none; }
+.hv-title h1 { margin: 0; color: #fff; text-shadow: 0 2px 4px rgba(0, 0, 0, 0.18), 0 4px 36px rgba(0, 0, 0, 0.42); }
+.hv-name { display: block; font: 700 clamp(56px, 9.6vw, 136px)/0.98 var(--ap-display); letter-spacing: -0.025em; }
+.hv-sub { display: block; max-width: 17em; margin: 0.45em auto 0; font: 400 clamp(21px, 3vw, 42px)/1.18 var(--ap-display); letter-spacing: -0.01em; text-wrap: balance; }
+.hv-cue { position: absolute; z-index: 3; left: 50%; bottom: 22px; width: 46px; height: 46px; margin-left: -23px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center; color: #fff; background: rgba(255, 255, 255, 0.14);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); transition: background 0.15s; }
+.hv-cue:hover { background: rgba(255, 255, 255, 0.26); }
+.hv-cue svg { width: 22px; height: 22px; animation: hv-bob 2.4s ease-in-out infinite; }
+@keyframes hv-bob { 0%, 100% { transform: translateY(-2px); } 50% { transform: translateY(3px); } }
+@media (prefers-reduced-motion: reduce) { .hv-cue svg { animation: none; } }
+@media (max-width: 700px) {
+  .hv-links { display: none; }
+  .hv-title { padding-top: clamp(72px, 14svh, 140px); }
+}
+/* portrait phones: a full-screen crop of the 16:9 loop shows a sliver, so the title sits on a dark band above the whole video */
+@media (max-width: 700px) and (orientation: portrait) {
+  .hv { height: auto; min-height: 0; display: flex; flex-direction: column; background: #141b20; }
+  .hv::before { display: none; }
+  .hv-title { position: static; order: 1; padding: 56px max(16px, env(safe-area-inset-right, 0px)) 26px max(16px, env(safe-area-inset-left, 0px)); }
+  .hv-video { position: relative; order: 2; height: auto; aspect-ratio: 16 / 9; object-position: 50% 50%; }
+  .hv-cue { position: relative; order: 3; left: auto; bottom: auto; margin: 18px auto 22px; }
+}
+
+/* publication block ----------------------------------------------------------------------------------- */
+.pub { padding-block: 56px 56px; text-align: center; }
+.pub .wrap { max-width: 1012px; }
+.pub-title { margin: 0 auto 22px; max-width: 26em; font: 700 clamp(28px, 3.6vw, 44px)/1.15 var(--ap-display); color: var(--ap-title); letter-spacing: -0.01em; text-wrap: balance; }
+.pub-authors { margin: 0 auto; max-width: 900px; font: 400 clamp(17px, 1.6vw, 20px)/1.65 var(--ap-display); color: var(--ap-text); text-wrap: balance; }
+.author-block { display: inline-block; margin: 0 0.12em; }
+.pub-authors a { color: var(--ap-link); text-decoration: none; }
+.pub-authors a:hover { text-decoration: underline; }
+.pub-venue { margin: 22px auto 4px; font: 700 22px/1.3 var(--ap-display); color: var(--ap-teal-ink); }
+.pub-lead { margin: 6px auto 0; max-width: 42rem; font-size: 17px; line-height: 1.55; color: var(--ap-muted); text-wrap: balance; }
+.pub-affils { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 14px 48px; margin: 26px auto 0; }
+.pub-affils a { display: block; opacity: 0.9; transition: opacity 0.15s; }
+.pub-affils a:hover { opacity: 1; }
+.pub-affils img { display: block; width: auto; }
+.pub-affils .logo-gr { height: 22px; }
+.pub-affils .logo-marmot { height: 72px; }
+@media (max-width: 640px) {
+  .pub-affils { gap: 12px 26px; margin-top: 20px; }
+  .pub-affils .logo-gr { height: 16px; }
+  .pub-affils .logo-marmot { height: 56px; }
+}
+.pub-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin: 24px 0 0; }
+.pill { display: inline-flex; align-items: center; gap: 0.5em; height: 2.6em; padding: 0 1.25em; border-radius: 999px;
+  background: var(--ap-title); color: #fff; font: 400 16px/1 var(--ap-body); text-decoration: none; cursor: pointer; transition: background 0.15s; }
+.pill:hover { background: #222; color: #fff; }
+.pill svg { width: 1.05em; height: 1.05em; flex: none; }
+.pill[aria-disabled="true"] { opacity: 0.5; pointer-events: none; cursor: default; }
+.pill small { font-size: 0.8em; opacity: 0.8; }
+
+/* bands ------------------------------------------------------------------------------------------------- */
+.band { padding-block: 64px; }
+.band.alt, #play.band { background: var(--ap-band); }
+.band > .wrap:not(.wide) { max-width: calc(var(--measure) + 32px); }
+.band h2, .demo-section.band h2 { margin: 0 0 36px; text-align: center; font: 700 clamp(26px, 2.6vw, 32px)/1.2 var(--ap-display); }
+#method h3, #results h3, #real-robot h3 { margin: 56px 0 14px; text-align: center; font: 700 22px/1.3 var(--ap-display); color: var(--ap-title); }
+#results .gallery-title { margin-top: 56px; }
+#real-robot .insight h3 { text-align: left; font-size: 17px; margin: 18px 0 6px; }
+#real-robot .insight h3:first-child { margin-top: 0; }
+#play .lede { margin: -16px auto 28px; max-width: 42rem; text-align: center; color: var(--ap-muted); }
+.demo-section { padding-block: 64px; border: 0; margin: 0; }
+
+/* media cards: a white card, the clip on top, the caption inside ------------------------------------------ */
+.grid2 > figure, figure.single { background: #fff; border-radius: 8px; overflow: hidden; box-shadow: var(--ap-media); }
+.grid2 video, .single video { border-radius: 0; box-shadow: none; }
+.grid2 figcaption, figure.single figcaption {
+  max-width: none; margin: 0; padding: 14px 20px 18px; text-align: left; font-size: 15px; line-height: 1.55; color: var(--ap-text); }
+.grid2 { gap: 22px; margin-top: 22px; }
+figure.single { margin-top: 22px; }
+
+/* figures (images): Bulma boxes */
+.figure { background: #fff; border: 0; border-radius: 8px; box-shadow: var(--ap-box); padding: 20px; }
+.figure img { border-radius: 4px; }
+.figure figcaption { margin-top: 14px; }
+
+/* stats */
+.stat { background: #fff; border: 0; border-radius: 8px; box-shadow: var(--ap-box); padding: 22px 20px; align-items: center; text-align: center; gap: 6px; }
+.stat .num { font: 700 40px/1.05 var(--ap-display); letter-spacing: -0.01em; }
+.stat .num.sole { color: var(--ap-teal); }
+.stat .lbl { color: var(--ap-title); }
+
+/* results: each tile gives the success on all 34 kinds and on the hardest footholds */
+.stat { gap: 12px; }
+.stat .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; }
+.stat .m { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.stat .m .num { font: 700 34px/1.05 var(--ap-display); letter-spacing: -0.01em; }
+.stat .m small { font-size: 13px; color: var(--ap-muted); }
+/* results, compact: the difficulty chart at the column's width, the crowd and the training curve side by side, the
+   comparison clips at 780 px */
+#results .figure { margin-top: 24px; }
+.results-pair figure img { display: block; width: 100%; height: auto; }
+.carousel.mid { margin-left: calc(50% - min(474px, 50vw - 16px)); margin-right: calc(50% - min(474px, 50vw - 16px)); }
+
+/* clip carousels: a grey tray, each clip a bordered white card */
+.car-tabs { margin: 28px 0 14px; }
+.car-tabs button { font: 400 14.5px/1 var(--ap-body); border-color: var(--ap-border); background: #fff; color: var(--ap-text); }
+.car-tabs button[aria-current="true"] { background: var(--ap-title); border-color: var(--ap-title); color: #fff; }
+.carousel { background: var(--ap-panel); border-radius: 10px; padding: 18px; }
+.carousel .gallery { gap: 18px; padding-bottom: 0; }
+.gallery > figure { background: #fff; border: 1px solid var(--ap-border); border-radius: 10px; overflow: hidden; }
+.gallery video { border-radius: 0; box-shadow: none; }
+.gallery .clip-title, .gallery .outcomes, .carousel.hw .gallery figcaption { max-width: none; margin-left: 0; margin-right: 0; padding-left: 20px; padding-right: 20px; }
+.gallery .clip-title { margin-top: 14px; font: 700 17px/1.35 var(--ap-display); }
+.gallery > figure > :last-child { padding-bottom: 18px; margin-bottom: 0; }
+.carousel.hw .gallery figcaption { text-align: left; font-size: 15px; color: var(--ap-text); }
+.car-btn { background: rgba(255, 255, 255, 0.95); box-shadow: var(--ap-box); color: var(--ap-title); }
+.carousel .car-btn.prev { left: 26px; }
+.carousel .car-btn.next { right: 26px; }
+
+/* the live demo and the foot drops */
+#play .demo-stage, #play .panel { border-radius: 8px; box-shadow: var(--ap-box); }
+.ctl-label { font: 600 11px/1.4 var(--ap-body); letter-spacing: 0.08em; text-transform: uppercase; color: #6b6b6b; }
+#play .play-stats, #play kbd { font-family: var(--mono); }
+.drops-stage { border-radius: 8px; box-shadow: var(--ap-media); }
+.drops-bar .btn { border-radius: 999px; padding: 9px 16px; font: 400 14px/1.2 var(--ap-body); border-color: var(--ap-border); }
+.drops-bar .btn.on { background: var(--ap-title); border-color: var(--ap-title); }
+
+/* the drops' terrains: chips above the stage */
+.drops-terrains { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 0 0 12px; }
+.drops-terrains button { font: 400 14px/1 var(--ap-body); color: var(--ap-text); background: #fff; border: 1px solid var(--ap-border);
+  border-radius: 999px; padding: 8px 14px; cursor: pointer; transition: background 0.15s, color 0.15s, border-color 0.15s; }
+.drops-terrains button:hover { border-color: var(--ap-title); color: var(--ap-title); }
+.drops-terrains button[aria-pressed="true"] { background: var(--ap-title); border-color: var(--ap-title); color: #fff; }
+@media (hover: none), (max-width: 640px) { .drops-terrains button { padding: 10px 13px; } }
+
+/* a clicked drop's outcome over its foot */
+.drops-tag { position: absolute; z-index: 2; margin: 0; transform: translate(-50%, -100%); padding: 5px 11px; border-radius: 999px;
+  font: 600 13.5px/1.2 var(--ap-body); color: #fff; white-space: nowrap; pointer-events: none;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18); transition: opacity 0.4s; }
+.drops-tag.hold { background: #16806b; }
+.drops-tag.fail { background: #b8323f; }
+.drops-tag small { font-weight: 400; font-size: 12.5px; opacity: 0.9; margin-left: 8px; }
+.drops-tag.fading { opacity: 0; }
+
+/* how a drop is scored */
+.drops-more { margin-top: 10px; max-width: var(--cap); color: var(--ap-text); font-size: 15px; line-height: 1.55; }
+.drops-more summary { cursor: pointer; width: max-content; font-weight: 600; color: var(--ap-title); }
+.drops-more p { margin: 10px 0 0; }
+.drops-more ul { margin: 8px 0 0; padding-left: 1.2em; }
+.drops-more li { margin-bottom: 4px; }
+.drops-more li::marker { color: var(--ap-teal); }
+.drops-more b { color: var(--ap-title); font-weight: 600; }
+
+/* placeholders, BibTeX, footer */
+.placeholder-card { border-radius: 8px; border: 1px dashed #cfcfcf; box-shadow: none; background: #fff; }
+#bibtex pre { background: var(--ap-panel); border: 0; border-radius: 6px; box-shadow: none; padding: 20px 24px; color: var(--ap-title); font-size: 13.5px; }
+.site-footer { padding-block: 40px 56px; text-align: center; border-top: 1px solid #ededed; color: var(--ap-muted); font-size: 14px; }
+.site-footer p { margin: 0 0 4px; }
+
+@media (max-width: 900px) {
+  .carousel { padding: 10px; }
+  .carousel .gallery { gap: 10px; }
+}
+@media (max-width: 640px) {
+  .band, .demo-section { padding-block: 44px; }
+  .pub { padding-top: 40px; }
+  .band h2, .demo-section.band h2 { margin-bottom: 26px; }
+  #method h3, #results h3, #real-robot h3 { margin-top: 40px; font-size: 20px; }
+  .gallery .clip-title, .gallery .outcomes, .carousel.hw .gallery figcaption { padding-left: 14px; padding-right: 14px; }
+  .grid2 figcaption, figure.single figcaption { padding: 12px 14px 14px; font-size: 14.5px; }
+  .pill { font-size: 15px; padding: 0 1.05em; }
+}
+
+/* So that the galleries read as scrollable on desktop, the neighbouring clips peek in at both sides, dimmed and a
+   a click on one brings it to the middle (main.js). Each clip still fills the row's content width, so the
+   carousel's index (scrollLeft / step) is unchanged */
+/* centre snapping: with equal padding each side a clip centred sits at scrollLeft = index x step, whatever the padding resolves to */
+.carousel .gallery { padding-inline: 14%; scroll-padding-inline: 0; gap: 14px; }
+.carousel .gallery > figure { flex: 0 0 100%; scroll-snap-align: center; transition: opacity 0.3s; }
+.carousel .gallery > figure.off { opacity: 0.45; cursor: pointer; }
+.carousel .gallery > figure.off video { cursor: pointer !important; }
+.carousel .gallery > figure.off .expand { display: none; }
+@media (prefers-reduced-motion: reduce) { .carousel .gallery > figure { transition: none; } }
+@media (max-width: 900px) { .carousel .gallery { padding-inline: 7%; gap: 10px; } }
+
+/* the two ways to jump in the demo's panel: Random terrain (orange) and Moving terrain (teal), side by side */
+#play .play-go { display: grid; grid-template-columns: 1fr; gap: 8px; } /* stacked in the narrow panel beside the stage */
+#play .play-go .btn-random { padding: 11px 10px; gap: 8px; font-size: 14.5px; white-space: nowrap; }
+@media (max-width: 900px) { #play .play-go { grid-template-columns: 1fr 1fr; } } /* the panel under the stage: side by side */
+#play .play-go .btn-random .dice { width: 20px; height: 20px; }
+#play .btn-moving { background: var(--ap-teal); color: #fff; box-shadow: 0 3px 0 #0b5446; }
+#play .btn-moving:hover { background: #1a937b; }
+#play .btn-moving:active { box-shadow: 0 1px 0 #0b5446; }
+@media (max-width: 380px) { #play .play-go .btn-random { font-size: 13px; padding: 11px 6px; } }
+
+/* Method as three numbered steps : a strip of the steps under the lead, each step a numbered header and a
+   lead sentence, the media right under it, the full pipeline figure at the end as a recap */
+#method .lead, #results .lead, #real-robot .lead { font: 500 19px/1.5 var(--ap-display); color: var(--ap-title); letter-spacing: -0.003em; }
+#results .lead { margin-bottom: 0.5em; }
+.step-n { display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%;
+  background: var(--ap-teal); color: #fff; font: 700 16px/1 var(--ap-display); }
+.steps-strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; list-style: none; padding: 0; margin-top: 30px; margin-bottom: 0; }
+.steps-strip li { margin: 0; min-width: 0; }
+.steps-strip a { display: block; height: 100%; background: #fff; border-radius: 8px; overflow: hidden; box-shadow: var(--ap-media);
+  color: var(--ap-title); text-decoration: none; transition: transform 0.15s, box-shadow 0.15s; }
+.steps-strip a:hover { transform: translateY(-2px); box-shadow: 0 6px 18px rgba(22, 128, 107, 0.22), 0 0 0 1px rgba(10, 10, 10, 0.03); }
+.steps-strip img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
+.steps-strip .step-row { display: flex; align-items: center; gap: 10px; padding: 12px 14px 14px; }
+.steps-strip .step-n { width: 26px; height: 26px; font-size: 14px; }
+.steps-strip .t { font: 600 15.5px/1.3 var(--ap-display); }
+@media (prefers-reduced-motion: reduce) { .steps-strip a { transition: none; } }
+#method header.step { display: flex; align-items: center; gap: 14px; margin: 80px 0 12px; scroll-margin-top: 24px; }
+#method header.step h3 { margin: 0; text-align: left; font-size: 23px; }
+#method header.step + .lead { margin-bottom: 22px; }
+#method .grid2 { margin-bottom: 26px; }
+#method .drops { margin-bottom: 26px; }
+.signal-cards figcaption b { color: var(--ap-title); font-weight: 700; }
+
+/* 3b: the trainer, text beside its clip (stacked, clip first, under 900 px) */
+.split { display: grid; grid-template-columns: 5fr 6fr; gap: 30px; align-items: center; margin-top: 34px;
+  background: var(--ap-panel); border-radius: 10px; padding: 26px; }
+.split h4 { margin: 0 0 10px; font: 700 19px/1.3 var(--ap-display); color: var(--ap-title); }
+.split p { margin: 0; font-size: 16px; line-height: 1.6; }
+.split-text { min-width: 0; }
+.split-media { margin: 0; min-width: 0; border-radius: 8px; overflow: hidden; box-shadow: var(--ap-media); background: #fff; }
+.split-media video { display: block; width: 100%; height: auto; border-radius: 0; box-shadow: none; }
+@media (max-width: 900px) {
+  .split { grid-template-columns: 1fr; gap: 18px; padding: 16px; }
+  .split-media { order: -1; }
+}
+
+/* the recap: the paper's overview figure; under 640 px its three panels and the legend stacked instead of a sideways scroll */
+#method h3.recap { margin-top: 80px; }
+.figure.overview .ov-parts { display: none; }
+@media (max-width: 640px) {
+  .figure.overview { overflow: visible; padding: 14px; }
+  .figure.overview img { min-width: 0; }
+  .figure.overview .ov-full { display: none; }
+  .figure.overview .ov-parts { display: grid; gap: 14px; }
+  .figure.overview .ov-parts img { display: block; width: 100%; height: auto; }
+  .figure.overview .ov-parts img:first-child { width: 62%; justify-self: center; }
+  .figure.overview .ov-parts img:nth-child(4) { margin-top: 4px; }
+}
+
+/* results: a title on each card, the playback speed beside each comparison's title */
+.results-pair .card-title { margin: 0; padding: 14px 20px 12px; font: 700 17px/1.3 var(--ap-display); color: var(--ap-title); }
+.gallery .clip-title .speed { margin-left: 8px; font: 400 14px/1 var(--ap-body); color: var(--ap-muted); white-space: nowrap; }
+
+/* abstract: on phones the first paragraph, the rest one tap away; open (summary hidden) on wider screens (main.js) */
+.abs-more summary { cursor: pointer; width: max-content; font-weight: 600; color: var(--ap-title); margin-bottom: 1em; }
+.abs-more.wide > summary { display: none; }
+
+@media (max-width: 640px) {
+  .steps-strip { grid-template-columns: 1fr; gap: 10px; margin-top: 22px; }
+  .steps-strip a { display: grid; grid-template-columns: 112px 1fr; align-items: center; }
+  .steps-strip img { height: 100%; aspect-ratio: 4 / 3; }
+  .steps-strip .step-row { padding: 10px 12px; }
+  #method header.step { margin-top: 56px; gap: 12px; }
+  #method header.step h3 { font-size: 20px; }
+  #method .lead, #results .lead, #real-robot .lead { font-size: 17.5px; }
+  .drops-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .drops-bar .btn { width: 100%; justify-content: center; }
+  .results-pair .card-title { padding: 12px 14px 10px; }
+}
+@media (max-width: 640px) { .drops-bar .tally { grid-column: 1 / -1; justify-content: center; } }
+
+/* affiliations: a superscript after each author (1 General Robotics, 2 MARMot Lab) and the same number before each logo */
+.pub-authors sup { margin-left: 1px; font-size: 0.62em; color: var(--ap-text); }
+.pub-affils .affil { display: inline-flex; align-items: flex-start; gap: 5px; }
+.pub-affils .affil > sup { font: 400 15px/1 var(--ap-display); color: var(--ap-text); }
+.carousel.hw .gallery .clip-title:last-child { margin-bottom: 16px; }

@@ -1,0 +1,385 @@
+{
+ "n": 320,
+ "hscale": 0.025,
+ "vscale": 0.005,
+ "tiles": [
+  {
+   "name": "flat_L2",
+   "kind": "flat",
+   "level": 2,
+   "max_m": 0.0
+  },
+  {
+   "name": "flat_L5",
+   "kind": "flat",
+   "level": 5,
+   "max_m": 0.0
+  },
+  {
+   "name": "flat_L8",
+   "kind": "flat",
+   "level": 8,
+   "max_m": 0.0
+  },
+  {
+   "name": "rough_L2",
+   "kind": "rough",
+   "level": 2,
+   "max_m": 0.04
+  },
+  {
+   "name": "rough_L5",
+   "kind": "rough",
+   "level": 5,
+   "max_m": 0.06
+  },
+  {
+   "name": "rough_L8",
+   "kind": "rough",
+   "level": 8,
+   "max_m": 0.09
+  },
+  {
+   "name": "stairs_up_L2",
+   "kind": "stairs_up",
+   "level": 2,
+   "max_m": 0.9550000000000001
+  },
+  {
+   "name": "stairs_up_L5",
+   "kind": "stairs_up",
+   "level": 5,
+   "max_m": 1.35
+  },
+  {
+   "name": "stairs_up_L8",
+   "kind": "stairs_up",
+   "level": 8,
+   "max_m": 1.33
+  },
+  {
+   "name": "stairs_down_L2",
+   "kind": "stairs_down",
+   "level": 2,
+   "max_m": 0.8250000000000001
+  },
+  {
+   "name": "stairs_down_L5",
+   "kind": "stairs_down",
+   "level": 5,
+   "max_m": 1.47
+  },
+  {
+   "name": "stairs_down_L8",
+   "kind": "stairs_down",
+   "level": 8,
+   "max_m": 2.1
+  },
+  {
+   "name": "gaps_L2",
+   "kind": "gaps",
+   "level": 2,
+   "max_m": 1.0
+  },
+  {
+   "name": "gaps_L5",
+   "kind": "gaps",
+   "level": 5,
+   "max_m": 1.0
+  },
+  {
+   "name": "gaps_L8",
+   "kind": "gaps",
+   "level": 8,
+   "max_m": 1.0
+  },
+  {
+   "name": "stones_L2",
+   "kind": "stones",
+   "level": 2,
+   "max_m": 1.01
+  },
+  {
+   "name": "stones_L5",
+   "kind": "stones",
+   "level": 5,
+   "max_m": 1.02
+  },
+  {
+   "name": "stones_L8",
+   "kind": "stones",
+   "level": 8,
+   "max_m": 1.03
+  },
+  {
+   "name": "slopes_L2",
+   "kind": "slopes",
+   "level": 2,
+   "max_m": 0.45
+  },
+  {
+   "name": "slopes_L5",
+   "kind": "slopes",
+   "level": 5,
+   "max_m": 0.835
+  },
+  {
+   "name": "slopes_L8",
+   "kind": "slopes",
+   "level": 8,
+   "max_m": 1.1300000000000001
+  },
+  {
+   "name": "hurdles_L2",
+   "kind": "hurdles",
+   "level": 2,
+   "max_m": 0.115
+  },
+  {
+   "name": "hurdles_L5",
+   "kind": "hurdles",
+   "level": 5,
+   "max_m": 0.195
+  },
+  {
+   "name": "hurdles_L8",
+   "kind": "hurdles",
+   "level": 8,
+   "max_m": 0.265
+  },
+  {
+   "name": "rubble_L2",
+   "kind": "rubble",
+   "level": 2,
+   "max_m": 0.08
+  },
+  {
+   "name": "rubble_L5",
+   "kind": "rubble",
+   "level": 5,
+   "max_m": 0.14
+  },
+  {
+   "name": "rubble_L8",
+   "kind": "rubble",
+   "level": 8,
+   "max_m": 0.185
+  },
+  {
+   "name": "rocks_L2",
+   "kind": "rocks",
+   "level": 2,
+   "max_m": 1.08
+  },
+  {
+   "name": "rocks_L5",
+   "kind": "rocks",
+   "level": 5,
+   "max_m": 1.135
+  },
+  {
+   "name": "rocks_L8",
+   "kind": "rocks",
+   "level": 8,
+   "max_m": 1.165
+  },
+  {
+   "name": "stairs_irregular_L2",
+   "kind": "stairs_irregular",
+   "level": 2,
+   "max_m": 0.845
+  },
+  {
+   "name": "stairs_irregular_L5",
+   "kind": "stairs_irregular",
+   "level": 5,
+   "max_m": 1.315
+  },
+  {
+   "name": "stairs_irregular_L8",
+   "kind": "stairs_irregular",
+   "level": 8,
+   "max_m": 1.975
+  },
+  {
+   "name": "mixed_L2",
+   "kind": "mixed",
+   "level": 2,
+   "max_m": 1.12
+  },
+  {
+   "name": "mixed_L5",
+   "kind": "mixed",
+   "level": 5,
+   "max_m": 1.435
+  },
+  {
+   "name": "mixed_L8",
+   "kind": "mixed",
+   "level": 8,
+   "max_m": 1.25
+  },
+  {
+   "name": "stones_rand_L2",
+   "kind": "stones_rand",
+   "level": 2,
+   "max_m": 1.085
+  },
+  {
+   "name": "stones_rand_L5",
+   "kind": "stones_rand",
+   "level": 5,
+   "max_m": 1.155
+  },
+  {
+   "name": "stones_rand_L8",
+   "kind": "stones_rand",
+   "level": 8,
+   "max_m": 1.1500000000000001
+  },
+  {
+   "name": "stairs_rand_L2",
+   "kind": "stairs_rand",
+   "level": 2,
+   "max_m": 1.3800000000000001
+  },
+  {
+   "name": "stairs_rand_L5",
+   "kind": "stairs_rand",
+   "level": 5,
+   "max_m": 2.295
+  },
+  {
+   "name": "stairs_rand_L8",
+   "kind": "stairs_rand",
+   "level": 8,
+   "max_m": 3.29
+  },
+  {
+   "name": "gaps_rand_L2",
+   "kind": "gaps_rand",
+   "level": 2,
+   "max_m": 1.105
+  },
+  {
+   "name": "gaps_rand_L5",
+   "kind": "gaps_rand",
+   "level": 5,
+   "max_m": 1.035
+  },
+  {
+   "name": "gaps_rand_L8",
+   "kind": "gaps_rand",
+   "level": 8,
+   "max_m": 1.16
+  },
+  {
+   "name": "beams_L2",
+   "kind": "beams",
+   "level": 2,
+   "max_m": 1.145
+  },
+  {
+   "name": "beams_L5",
+   "kind": "beams",
+   "level": 5,
+   "max_m": 1.37
+  },
+  {
+   "name": "beams_L8",
+   "kind": "beams",
+   "level": 8,
+   "max_m": 1.7650000000000001
+  },
+  {
+   "name": "boulders_L2",
+   "kind": "boulders",
+   "level": 2,
+   "max_m": 0.145
+  },
+  {
+   "name": "boulders_L5",
+   "kind": "boulders",
+   "level": 5,
+   "max_m": 0.245
+  },
+  {
+   "name": "boulders_L8",
+   "kind": "boulders",
+   "level": 8,
+   "max_m": 0.34500000000000003
+  },
+  {
+   "name": "slats_L2",
+   "kind": "slats",
+   "level": 2,
+   "max_m": 1.04
+  },
+  {
+   "name": "slats_L5",
+   "kind": "slats",
+   "level": 5,
+   "max_m": 1.095
+  },
+  {
+   "name": "slats_L8",
+   "kind": "slats",
+   "level": 8,
+   "max_m": 1.17
+  },
+  {
+   "name": "ridges_L2",
+   "kind": "ridges",
+   "level": 2,
+   "max_m": 0.07
+  },
+  {
+   "name": "ridges_L5",
+   "kind": "ridges",
+   "level": 5,
+   "max_m": 0.115
+  },
+  {
+   "name": "ridges_L8",
+   "kind": "ridges",
+   "level": 8,
+   "max_m": 0.18
+  },
+  {
+   "name": "scatter_L2",
+   "kind": "scatter",
+   "level": 2,
+   "max_m": 0.34
+  },
+  {
+   "name": "scatter_L5",
+   "kind": "scatter",
+   "level": 5,
+   "max_m": 0.5
+  },
+  {
+   "name": "scatter_L8",
+   "kind": "scatter",
+   "level": 8,
+   "max_m": 0.655
+  },
+  {
+   "name": "patchwork_L2",
+   "kind": "patchwork",
+   "level": 2,
+   "max_m": 1.165
+  },
+  {
+   "name": "patchwork_L5",
+   "kind": "patchwork",
+   "level": 5,
+   "max_m": 1.305
+  },
+  {
+   "name": "patchwork_L8",
+   "kind": "patchwork",
+   "level": 8,
+   "max_m": 1.435
+  }
+ ]
+}

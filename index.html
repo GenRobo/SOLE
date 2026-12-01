@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SOLE Searching: Simulated Foot Drops for Perceptive Humanoid Locomotion</title>
+  <meta name="description" content="Simulated foot drops label where a humanoid's foot will hold. The labels train a small onboard perception module and a locomotion policy that runs zero-shot on a Unitree G1.">
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-70 -40 214 80'%3E%3Cg stroke='%2316806B' stroke-width='20' stroke-linecap='round'%3E%3Cpath d='M100 -26L50 -27M-44 -18L123 -18M-52 -10L130 -10M-54 0L132 0M-52 10L130 10M-44 18L123 18M100 26L50 26'/%3E%3C/g%3E%3C/svg%3E">
+  <script src="static/js/coi.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="preload" href="videos/hero_loop.jpg" as="image" fetchpriority="high">
+  <link rel="stylesheet" crossorigin="anonymous" href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;700&family=Noto+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap">
+  <link rel="stylesheet" href="static/css/style.css?v=20261119-1">
+  <link rel="stylesheet" href="static/css/sole.css?v=20261119-4">
+  <link rel="stylesheet" href="demo/play.css?v=20261126-2">
+  <link rel="stylesheet" href="static/css/apex.css?v=20261126-16">
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three/three.module.min.js", "three/addons/": "./vendor/three/addons/" } }
+  </script>
+</head>
+<body>
+  <header class="hv" id="top">
+    <video class="hv-video" src="videos/hero_loop.mp4" poster="videos/hero_loop.jpg" autoplay muted loop playsinline preload="auto" aria-hidden="true" tabindex="-1"></video>
+    <nav class="hv-links" aria-label="Sections">
+      <a href="#play">Try it yourself</a>
+      <a href="#real-robot">Real robot</a>
+      <a href="#method">Method</a>
+      <a href="#results">Results</a>
+    </nav>
+    <div class="hv-title">
+      <h1><span class="hv-name">SOLE Searching</span><span class="hv-sub">Simulated Foot Drops for Perceptive Humanoid Locomotion</span></h1>
+    </div>
+    <a class="hv-cue" href="#paper" aria-label="Scroll to the paper">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </a>
+  </header>
+
+  <section class="pub" id="paper">
+    <div class="wrap">
+      <p class="pub-title">SOLE Searching: Simulated Foot Drops for Perceptive Humanoid Locomotion</p>
+      <p class="pub-authors">
+        <span class="author-block"><a href="https://shivam-sood00.github.io/" target="_blank" rel="noopener">Shivam Sood</a><sup>1,2</sup>,</span>
+        <span class="author-block"><a href="https://viswesh-n.github.io/" target="_blank" rel="noopener">Viswesh N</a><sup>2</sup>,</span>
+        <span class="author-block"><a href="https://hex.plex0xff.org/" target="_blank" rel="noopener">Somnath Sendhil Kumar</a><sup>2</sup>,</span>
+        <span class="author-block"><a href="https://sang-kyung.github.io/" target="_blank" rel="noopener">Sangkyung Kwak</a><sup>2</sup>,</span>
+        <span class="author-block"><a href="https://jericlew.github.io/" target="_blank" rel="noopener">Jeric Lew</a><sup>1</sup>,</span>
+        <span class="author-block"><a href="https://openreview.net/profile?id=~Srujan_Deolasee1" target="_blank" rel="noopener">Srujan Deolasee</a><sup>2</sup>,</span>
+        <span class="author-block"><a href="https://jungeun122333.github.io/" target="_blank" rel="noopener">JungEun Kim</a><sup>2</sup>,</span>
+        <span class="author-block"><a href="https://openreview.net/profile?id=~Chengyang_He1" target="_blank" rel="noopener">Chengyang He</a><sup>1</sup>,</span>
+        <span class="author-block"><a href="https://openreview.net/profile?id=~Jonathan_Huang1" target="_blank" rel="noopener">Jonathan Huang</a><sup>2</sup>,</span>
+        <span class="author-block"><a href="https://www.marmotlab.org/bio.html" target="_blank" rel="noopener">Guillaume Adrien Sartoretti</a><sup>1</sup></span>
+      </p>
+      <div class="pub-affils">
+        <span class="affil"><sup>1</sup><a href="https://www.marmotlab.org" target="_blank" rel="noopener"><img class="logo-marmot" src="static/img/logos/marmot-lab.png" alt="MARMot Lab, National University of Singapore" width="444" height="223"></a></span>
+        <span class="affil"><sup>2</sup><a href="https://generalrobotics.company" target="_blank" rel="noopener"><img class="logo-gr" src="static/img/logos/general-robotics.svg" alt="General Robotics" width="416" height="36"></a></span>
+      </div>
+      <nav class="pub-links">
+        <a class="pill" aria-disabled="true" title="Coming soon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 3h7.5l4.5 4.5V21h-12z M14 3v4.5h4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span>Paper <small>(soon)</small></span></a>
+        <a class="pill" aria-disabled="true" title="Coming soon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="3.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 9v6l5-3z" fill="currentColor"/></svg><span>Video <small>(soon)</small></span></a>
+        <a class="pill" href="#play"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 10.5h2M11 10.5h2M15 10.5h2M8 14h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Try it yourself</span></a>
+        <a class="pill" href="#real-robot"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="13" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15.5 10.5l6-3.5v10l-6-3.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span>Real robot</span></a>
+      </nav>
+    </div>
+  </section>
+
+  <main>
+    <section id="play" class="demo-section band alt">
+      <!-- PLAY:start (demo/play.html) -->
+      <div class="wrap">
+        <h2>Try it yourself</h2>
+      </div>
+      <div class="wrap wide">
+        <div class="demo" id="play-demo">
+          <div class="demo-stage" id="play-stage" tabindex="0" aria-label="Live simulation of the G1 with SOLE. Hold W or the up arrow to walk, A and D or the side arrows to turn.">
+            <div id="play-viewer" class="viewer"></div>
+            <div class="hud">
+              <span id="play-terrain" class="phase">Loading…</span>
+              <div class="hud-r">
+                <span id="play-speed" class="time" hidden></span>
+                <button id="play-pause" class="icon-btn" type="button" aria-pressed="false" aria-label="Pause" title="Pause (space)">
+                  <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>
+                  <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>
+                </button>
+                <button id="play-restart" class="icon-btn" type="button" aria-label="Back to the start" title="Back to the start (R)">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12a7 7 0 1 0 2.1-5M5 4.5V9h4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+                <button id="btn-fullscreen" class="fs-btn icon-btn" type="button" aria-pressed="false" aria-label="Full screen" title="Full screen">
+                  <svg class="fs-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  <svg class="fs-close" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  <span class="fs-label">Full screen</span>
+                </button>
+              </div>
+            </div>
+            <div class="play-legend" id="play-legend" title="The SOLE-encoder's foothold affordance"><span>fails</span><i class="scale"></i><span>holds</span></div>
+            <div class="pad" id="play-pad" aria-hidden="true">
+              <p class="pad-hint" id="play-hint"><span class="keys-only">Hold <b>W</b> to walk</span><span class="touch-only">Hold <b>▲</b> to walk</span></p>
+              <div class="keys">
+                <span></span><button type="button" data-key="up" tabindex="-1"><b>W</b><i>▲</i></button><span></span>
+                <button type="button" data-key="left" tabindex="-1"><b>A</b><i>◀</i></button>
+                <button type="button" data-key="down" tabindex="-1"><b>S</b><i>■</i></button>
+                <button type="button" data-key="right" tabindex="-1"><b>D</b><i>▶</i></button>
+              </div>
+            </div>
+            <div id="play-loading" class="loading">
+              <div class="bar"><span></span></div>
+              <p>Waiting to load…</p>
+            </div>
+          </div>
+          <aside class="panel">
+            <div class="play-go">
+              <button id="play-random" class="btn-random" type="button">
+                <svg class="dice" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8.2" cy="8.2" r="1.6" fill="currentColor"/><circle cx="15.8" cy="8.2" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="8.2" cy="15.8" r="1.6" fill="currentColor"/><circle cx="15.8" cy="15.8" r="1.6" fill="currentColor"/></svg>
+                <span>Random terrain</span>
+              </button>
+              <button id="play-moving" class="btn-random btn-moving" type="button" title="The escalator, the moving walkways and the moving pallets in turn">
+                <svg class="dice" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18h4l9-9h5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M7 21.5 15 13.5M11 21.5h9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" opacity="0.7"/><path d="M14 4.5h4.5V9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span>Moving terrain</span>
+              </button>
+            </div>
+            <div class="ctl">
+              <span class="ctl-label">World</span>
+              <select id="play-all" aria-label="Go to a terrain"></select>
+              <canvas id="play-minimap" class="minimap" role="img" aria-label="Click on a terrain to navigate to it."></canvas>
+              <p class="map-key" aria-hidden="true"><i></i>Never seen in training</p>
+              <p class="place" id="play-place" aria-live="polite"></p>
+            </div>
+            <div class="ctl">
+              <span class="ctl-label">Difficulty</span>
+              <div class="seg" id="play-level">
+                <button data-level="2" type="button">Easy</button>
+                <button data-level="5" type="button" class="on">Medium</button>
+                <button data-level="8" type="button">Hard</button>
+              </div>
+            </div>
+            <div class="ctl">
+              <span class="ctl-label">Show</span>
+              <div class="toggles">
+                <button id="play-map" class="toggle on" type="button" aria-pressed="true">Encoder map</button>
+                <button id="play-lidar" class="toggle" type="button" aria-pressed="false">LiDAR</button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+      <!-- PLAY:end -->
+    </section>
+
+    <section class="band" id="real-robot">
+      <div class="wrap">
+      <h2>On the real robot</h2>
+      <p class="lead">The policy and the SOLE-encoder run zero-shot on a Unitree G1, using only its head LiDAR, its depth camera and its onboard Jetson Orin NX.</p>
+      <div class="carousel hw bleed">
+        <button class="car-btn prev" aria-label="Previous clip">‹</button>
+        <div class="gallery">
+          <figure data-tab="Escalator">
+            <video class="lazy" data-src="videos/hw_escalator.mp4" poster="videos/hw_escalator.jpg" muted loop playsinline preload="none"></video>
+            <p class="clip-title">Walking up a moving escalator</p>
+          </figure>
+          <figure data-tab="Rolling cases">
+            <video class="lazy" data-src="videos/hw_seattle_fast.mp4" poster="videos/hw_seattle_fast.jpg" muted loop playsinline preload="none"></video>
+            <p class="clip-title">Stairs and rolling cases, 1.0&nbsp;m/s</p>
+          </figure>
+          <figure data-tab="Course">
+            <video class="lazy" data-src="videos/hw_course.mp4" poster="videos/hw_course.jpg" muted loop playsinline preload="none"></video>
+            <p class="clip-title">Stairs, boxes and ramp</p>
+          </figure>
+          <figure data-tab="Pallets">
+            <video class="lazy" data-src="videos/hw_pallets.mp4" poster="videos/hw_pallets.jpg" muted loop playsinline preload="none"></video>
+            <p class="clip-title">Pallet gaps</p>
+          </figure>
+          <figure data-tab="Outdoors">
+            <video class="lazy" data-src="videos/hw_outdoor.mp4" poster="videos/hw_outdoor.jpg" muted loop playsinline preload="none"></video>
+            <p class="clip-title">Outdoor traversal, continuous take</p>
+          </figure>
+        </div>
+        <button class="car-btn next" aria-label="Next clip">›</button>
+      </div>
+      </div>
+    </section>
+
+    <section class="band alt" id="abstract">
+      <div class="wrap">
+      <h2>Abstract</h2>
+      <p>What should a legged robot's perception tell its policy about the terrain ahead? Most methods provide only geometric observations, leaving the policy to implicitly discover which footholds offer reliable support. We show that simulation can predict which footholds will hold before a policy is trained.</p>
+      <details class="abs-more" data-open-wide>
+        <summary>Read the full abstract</summary>
+        <p>We present SOLE, where we drop the robot's foot and ankle across simulated terrain under random loads and pushes, and estimate, for every part of a terrain, the probability that the foot holds there, the foothold affordance. We use these labels to supervise a small recurrent encoder that predicts the affordance and the terrain height from onboard LiDAR and depth. In downstream reinforcement learning, the same labels steer locomotion towards higher-affordance footholds.</p>
+        <p>With SOLE, the policy learns twice as fast as a policy trained on height maps alone. Across 34 terrain types, our Unitree G1 policy achieves a 95% success rate, compared to 89% with height maps alone and 84% for the current state-of-the-art baseline. On the most challenging terrains, including stepping stones, beams, and pallet gaps, our policy achieves a 75% success rate, compared to 47% and 51%, respectively. It even outperforms the baseline's privileged teacher model, conditioned on the ground-truth terrain. SOLE runs on hardware, zero-shot, in challenging and dynamic terrains including walking up a moving escalator, using only onboard sensing.</p>
+      </details>
+      </div>
+    </section>
+
+    <section class="band" id="method">
+      <div class="wrap">
+      <h2>Method</h2>
+      <ol class="steps-strip outset">
+        <li><a href="#step-1"><img src="videos/foot_drops.jpg" alt="" loading="lazy"><span class="step-row"><span class="step-n">1</span><span class="t">Label footholds with foot drops</span></span></a></li>
+        <li><a href="#step-2"><img src="videos/encoder_stones.jpg" alt="" loading="lazy"><span class="step-row"><span class="step-n">2</span><span class="t">Predict heights and affordance from raw sensors</span></span></a></li>
+        <li><a href="#step-3"><img src="videos/train_terminate.jpg" alt="" loading="lazy"><span class="step-row"><span class="step-n">3</span><span class="t">Train the policy with affordance labels</span></span></a></li>
+      </ol>
+
+      <header class="step" id="step-1"><span class="step-n">1</span><h3>Foothold affordance from simulated foot drops</h3></header>
+      <p class="lead">We drop the G1's foot, on its PD-controlled ankle and under a random load, onto simulated terrain and label each touchdown as a hold or a failure: a tip, a fall or a slip.</p>
+      <div class="drops" id="drops-demo">
+        <div class="drops-terrains" role="group" aria-label="Terrain">
+          <button type="button" data-id="stones_rand" aria-pressed="true">Stepping stones</button>
+          <button type="button" data-id="stairs" aria-pressed="false">Stairs</button>
+          <button type="button" data-id="gaps" aria-pressed="false">Gaps</button>
+          <button type="button" data-id="beams" aria-pressed="false">Beams</button>
+        </div>
+        <div class="drops-stage">
+          <p class="drops-msg" aria-live="polite">Loading the drops…</p>
+        </div>
+        <div class="drops-bar">
+          <button class="btn drops-play" type="button" aria-pressed="false">Pause</button>
+          <button class="btn drops-all" type="button">Show all <span class="n-all">3000</span></button>
+          <button class="btn drops-labels" type="button" aria-pressed="false">Show the label model</button>
+          <button class="btn drops-clear" type="button">Clear</button>
+          <span class="tally"><span><i class="dot hold"></i>holds <b class="n-hold">0</b></span><span><i class="dot fail"></i>fails <b class="n-fail">0</b></span></span>
+        </div>
+      </div>
+      <p>Each drop is classified based on ankle joint limits, foot tilt, sliding distance and vertical displacement. A label model trained on 8 million foot drops predicts the probability that a foot placement will hold, the foothold affordance. With a bare foot instead of the PD-controlled ankle, the labels would wrongly reject 25&ndash;40% of the stair footholds a good policy uses.</p>
+
+      <header class="step" id="step-2"><span class="step-n">2</span><h3>Heights and affordance from raw sensors</h3></header>
+      <p class="lead">On the robot, the SOLE-encoder predicts the terrain height and the affordance from the G1's head LiDAR and depth camera, without external odometry.</p>
+      <div class="grid2 bleed">
+        <figure>
+          <video class="lazy" data-src="videos/encoder_training.mp4" poster="videos/encoder_training.jpg" muted loop playsinline preload="none"></video>
+          <figcaption>Training data: simulated LiDAR and depth sweeps over labeled terrain.</figcaption>
+        </figure>
+        <figure>
+          <video class="lazy" data-src="videos/encoder_stones.mp4" poster="videos/encoder_stones.jpg" muted loop playsinline preload="none"></video>
+          <figcaption>The SOLE-encoder's map on stepping stones. Discs mark the policy's eight lookup points. The four large ones are supervised with a regression loss to land on each foot's next two touchdowns. The remaining four are learned directly through reinforcement learning, allowing the policy to attend to task-relevant regions of the terrain.</figcaption>
+        </figure>
+      </div>
+
+      <header class="step" id="step-3"><span class="step-n">3</span><h3>Training a policy with affordance labels</h3></header>
+      <p class="lead">The affordance labels are used as an early termination at touchdown and as a potential field on the standing feet.</p>
+      <div class="grid2 bleed signal-cards">
+        <figure>
+          <video class="lazy" data-src="videos/train_terminate.mp4" poster="videos/train_terminate.jpg" muted loop playsinline preload="none"></video>
+          <figcaption><b>Early termination.</b> The episode ends when a foot touches down where the affordance is below 0.5. This penalizes poor foot placements at touchdown rather than waiting for the robot to fall, improving temporal credit assignment in on-policy RL.</figcaption>
+        </figure>
+        <figure>
+          <video class="lazy" data-src="videos/train_field.mp4" poster="videos/train_field.jpg" muted loop playsinline preload="none"></video>
+          <figcaption><b>Potential field.</b> The gradient (arrows) encourages the policy to place its feet on more reliable support.</figcaption>
+        </figure>
+      </div>
+      <div class="split bleed">
+        <div class="split-text">
+          <h4>Training through a learned dynamics model</h4>
+          <p>Following SuperMimic, we backpropagate returns through a learned dynamics model, so the potential field reaches the policy as a gradient. Translucent robots show the predicted motion over the next 0.64&nbsp;s.</p>
+        </div>
+        <figure class="split-media">
+          <video class="lazy" data-src="videos/train_dream.mp4" poster="videos/train_dream.jpg" muted loop playsinline preload="none"></video>
+        </figure>
+      </div>
+
+      <h3 class="recap">The full pipeline</h3>
+      <figure class="figure bleed overview">
+        <img class="ov-full" src="static/img/overview.png" width="2075" height="636" alt="(1) Foot drops: the G1's foot is dropped on simulated terrain and holds, tips, falls or slips; a label model fitted to 8 million drops gives the affordance label. (2) The SOLE-encoder learns labels and heights from LiDAR and depth sweeps through voxel counts, a ConvGRU memory and a U-Net. (3) The policy reads the frozen encoder's map at eight lookups and trains through a learned dynamics model, with the labels as terminations and a potential field." loading="lazy">
+        <div class="ov-parts" aria-hidden="true">
+          <img src="static/img/overview/p1.png" width="356" height="571" alt="" loading="lazy">
+          <img src="static/img/overview/p2.png" width="1011" height="571" alt="" loading="lazy">
+          <img src="static/img/overview/p3.png" width="706" height="571" alt="" loading="lazy">
+          <img src="static/img/overview/lg1.png" width="1012" height="65" alt="" loading="lazy">
+          <img src="static/img/overview/lg2.png" width="1063" height="65" alt="" loading="lazy">
+        </div>
+        <figcaption>Simulated foot drops supervise perception and policy training. Only the blue modules run on the robot, using its onboard sensors.</figcaption>
+      </figure>
+      </div>
+    </section>
+
+    <section class="band alt" id="results">
+      <div class="wrap">
+      <h2>Results in simulation</h2>
+      <p class="lead">With affordance labels, the policy succeeds more often than AME-2 and Watch Your Step and learns twice as fast as a heights-only policy.</p>
+      <p>34 terrain kinds, 13 of them from AME-2 and Watch Your Step and never seen in training. An episode succeeds if the robot walks 3.5&nbsp;m without falling.</p>
+      <figure class="figure">
+        <img src="static/img/bench.png" width="2400" height="820" alt="Success rate against difficulty level 1 to 10 for SOLE, the AME-2 student and teacher and Watch Your Step, on all 34 kinds with nominal dynamics and on the foothold-critical kinds under matched dynamics randomization. SOLE stays above both onboard baselines at every level." loading="lazy">
+        <figcaption>Success rate across terrain difficulty levels on all 34 kinds with nominal dynamics (left) and on the 12 foothold-critical kinds under AME-2's dynamics randomization (right). Dashed lines denote policies with access to ground-truth terrain information.</figcaption>
+      </figure>
+      <div class="grid2 outset results-pair">
+        <figure>
+          <p class="card-title">All 34 terrain kinds</p>
+          <video class="lazy" data-src="videos/sim_crowd.mp4" poster="videos/sim_crowd.jpg" muted loop playsinline preload="none"></video>
+          <figcaption>SOLE on all 34 terrain kinds, most of them at level 9 of 10.</figcaption>
+        </figure>
+        <figure>
+          <p class="card-title">Twice as fast to train</p>
+          <img src="static/img/train_curves.png" width="1920" height="1080" alt="Success on all 34 terrain kinds against training iterations from 10 k to 26 k for SOLE, the policy with labels in training and the heights-only policy. SOLE reaches the heights-only policy's final success at 12 k iterations." loading="lazy">
+          <figcaption>SOLE reaches the heights-only policy's final success after 12&nbsp;k of 26&nbsp;k iterations. Using affordance labels only during training also improves learning, but providing affordance observations to the policy yields further gains.</figcaption>
+        </figure>
+      </div>
+      <h3 class="gallery-title">SOLE and the heights-only policy</h3>
+      <p>Same trainer, 26&nbsp;k iterations each. Each panel shows the policy's own map.</p>
+      <div class="carousel mid">
+        <button class="car-btn prev" aria-label="Previous clip">‹</button>
+        <div class="gallery">
+          <figure data-tab="Slats">
+            <video class="lazy" data-src="videos/cmp_slats.mp4" poster="videos/cmp_slats.jpg" muted loop playsinline preload="none"></video>
+            <p class="clip-title">Slats, level 10 of 10</p>
+            <p class="outcomes"><span class="ok">SOLE crosses.</span><span class="fail">The heights-only policy steps between two slats and falls.</span></p>
+          </figure>
+          <figure data-tab="Stepping stones">
+            <video class="lazy" data-src="videos/cmp_ame_stones.mp4" poster="videos/cmp_ame_stones.jpg" muted loop playsinline preload="none"></video>
+            <p class="clip-title">Stepping stones, level 10 of 10</p>
+            <p class="outcomes"><span class="ok">SOLE crosses.</span><span class="fail">The heights-only policy falls.</span></p>
+          </figure>
+          <figure data-tab="Beams">
+            <video class="lazy" data-src="videos/cmp_beams.mp4" poster="videos/cmp_beams.jpg" muted loop playsinline preload="none"></video>
+            <p class="clip-title">Beams, level 9 of 10</p>
+            <p class="outcomes"><span class="ok">SOLE crosses.</span><span class="fail">The heights-only policy falls.</span></p>
+          </figure>
+        </div>
+        <button class="car-btn next" aria-label="Next clip">›</button>
+      </div>
+      </div>
+    </section>
+
+    <section class="band" id="video" hidden>
+      <div class="wrap">
+      <h2>Video</h2>
+      <div class="placeholder-card">The full video (about 5 minutes) will be linked here.</div>
+      </div>
+    </section>
+
+    <section class="band" id="bibtex">
+      <div class="wrap">
+      <h2>BibTeX</h2>
+      <pre><code>@article{sood2026sole,
+  title  = {SOLE Searching: Simulated Foot Drops for Perceptive Humanoid Locomotion},
+  author = {Sood, Shivam and N, Viswesh and Sendhil Kumar, Somnath and Kwak, Sangkyung and
+            Lew, Jeric and Deolasee, Srujan and Kim, JungEun and He, Chengyang and
+            Huang, Jonathan and Sartoretti, Guillaume Adrien},
+  year   = {2026}
+}</code></pre>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>Website inspired by <a href="https://nerfies.github.io/" target="_blank" rel="noopener">Nerfies</a>.</p>
+    </div>
+  </footer>
+
+  <script type="module" src="static/js/main.js?v=20261126-4"></script>
+  <script type="module" src="static/js/drops.js?v=20261126-5"></script>
+  <script type="module" src="demo/app.js?v=20261126-4"></script>
+</body>
+</html>

@@ -1,0 +1,326 @@
+{
+ "teaser": {
+  "file": "videos/teaser.mp4",
+  "poster": "videos/teaser.jpg",
+  "seconds": 11.6,
+  "mb": 5.75,
+  "crf": 29,
+  "width": 1920,
+  "group": "opener montage",
+  "pieces": [
+   "p01",
+   "p02",
+   "p03",
+   "p04",
+   "p05"
+  ],
+  "subtitles": []
+ },
+ "foot_drops": {
+  "file": "videos/foot_drops.mp4",
+  "poster": "videos/foot_drops.jpg",
+  "seconds": 19.4,
+  "mb": 4.14,
+  "crf": 26,
+  "width": 1280,
+  "group": "foot drops",
+  "pieces": [
+   "p08",
+   "p09"
+  ],
+  "subtitles": []
+ },
+ "encoder_training": {
+  "file": "videos/encoder_training.mp4",
+  "poster": "videos/encoder_training.jpg",
+  "seconds": 12.6,
+  "mb": 4.06,
+  "crf": 26,
+  "width": 1280,
+  "group": "encoder training data",
+  "pieces": [
+   "p11",
+   "p12"
+  ],
+  "subtitles": []
+ },
+ "encoder_stones": {
+  "file": "videos/encoder_stones.mp4",
+  "poster": "videos/encoder_stones.jpg",
+  "seconds": 6.63,
+  "mb": 1.37,
+  "crf": 26,
+  "width": 1280,
+  "group": "encoder stones",
+  "pieces": [
+   "p13"
+  ],
+  "subtitles": [
+   "Colour shows foothold affordance, red for low and teal for high.",
+   "Discs mark the points where the policy reads its map."
+  ]
+ },
+ "encoder_beams": {
+  "file": "videos/encoder_beams.mp4",
+  "poster": "videos/encoder_beams.jpg",
+  "seconds": 6.87,
+  "mb": 1.71,
+  "crf": 26,
+  "width": 1280,
+  "group": "encoder beams",
+  "pieces": [
+   "p15"
+  ],
+  "subtitles": [
+   "Colour shows foothold affordance, red for low and teal for high."
+  ]
+ },
+ "train_dream": {
+  "file": "videos/train_dream.mp4",
+  "poster": "videos/train_dream.jpg",
+  "seconds": 11.3,
+  "mb": 1.56,
+  "crf": 26,
+  "width": 1280,
+  "group": "learned dynamics model",
+  "pieces": [
+   "p19"
+  ],
+  "subtitles": [
+   "A learned dynamics model predicts the next 0.64 s as the policy acts.",
+   "Here the simulated pelvis and feet stay within 3 cm of the prediction.",
+   "Training backpropagates the return through these predicted rollouts.",
+   "Ghosts show the predicted poses, from blue to violet over 0.64 s."
+  ]
+ },
+ "train_terminate": {
+  "file": "videos/train_terminate.mp4",
+  "poster": "videos/train_terminate.jpg",
+  "seconds": 13.2,
+  "mb": 1.05,
+  "crf": 26,
+  "width": 1280,
+  "group": "early termination",
+  "pieces": [
+   "p20"
+  ],
+  "subtitles": [
+   "A touchdown on affordance below 0.5 ends the episode.",
+   "Without early termination, the robot falls 1.2 s later.",
+   "Ending the episode at the bad touchdown helps credit assignment in on-policy RL."
+  ]
+ },
+ "train_field": {
+  "file": "videos/train_field.mp4",
+  "poster": "videos/train_field.jpg",
+  "seconds": 9.0,
+  "mb": 0.67,
+  "crf": 26,
+  "width": 1280,
+  "group": "potential field",
+  "pieces": [
+   "p21"
+  ],
+  "subtitles": [
+   "The reward penalizes low affordance under each standing foot.",
+   "Its gradient moves each foot toward higher affordance."
+  ]
+ },
+ "train_curves": {
+  "file": "videos/train_curves.mp4",
+  "poster": "videos/train_curves.jpg",
+  "seconds": 10.5,
+  "mb": 0.13,
+  "crf": 26,
+  "width": 1280,
+  "group": "learning curves",
+  "pieces": [
+   "p22"
+  ],
+  "subtitles": []
+ },
+ "cmp_slats": {
+  "file": "videos/cmp_slats.mp4",
+  "poster": "videos/cmp_slats.jpg",
+  "seconds": 12.0,
+  "mb": 2.94,
+  "crf": 26,
+  "width": 1280,
+  "group": "heights only vs sole slats",
+  "pieces": [
+   "p24",
+   "p25",
+   "p26",
+   "p27",
+   "p28",
+   "p29"
+  ],
+  "subtitles": [
+   "Its foot lands between two slats."
+  ]
+ },
+ "cmp_ame_stones": {
+  "file": "videos/cmp_ame_stones.mp4",
+  "poster": "videos/cmp_ame_stones.jpg",
+  "seconds": 4.43,
+  "mb": 1.15,
+  "crf": 26,
+  "width": 1280,
+  "group": "heights only vs sole ame_stones",
+  "pieces": [
+   "p30"
+  ],
+  "subtitles": []
+ },
+ "cmp_beams": {
+  "file": "videos/cmp_beams.mp4",
+  "poster": "videos/cmp_beams.jpg",
+  "seconds": 4.57,
+  "mb": 1.43,
+  "crf": 26,
+  "width": 1280,
+  "group": "heights only vs sole beams_4",
+  "pieces": [
+   "p31"
+  ],
+  "subtitles": []
+ },
+ "sim_crowd": {
+  "file": "videos/sim_crowd.mp4",
+  "poster": "videos/sim_crowd.jpg",
+  "seconds": 8.6,
+  "mb": 2.5,
+  "crf": 26,
+  "width": 1280,
+  "group": "all terrain kinds",
+  "pieces": [
+   "p32"
+  ],
+  "subtitles": [
+   "Six robots start on each tile and walk outward.",
+   "SOLE on all 34 terrain kinds, most of them at level 9 of 10."
+  ]
+ },
+ "sim_results": {
+  "file": "videos/sim_results.mp4",
+  "poster": "videos/sim_results.jpg",
+  "seconds": 5.5,
+  "mb": 0.06,
+  "crf": 26,
+  "width": 1280,
+  "group": "aggregate success",
+  "pieces": [
+   "p33"
+  ],
+  "subtitles": []
+ },
+ "hw_course": {
+  "file": "videos/hw_course.mp4",
+  "poster": "videos/hw_course.jpg",
+  "seconds": 14.1,
+  "mb": 2.05,
+  "crf": 26,
+  "width": 1280,
+  "group": "stones and stairs",
+  "pieces": [
+   "p35"
+  ],
+  "subtitles": [
+   "The robot climbs stairs, then crosses two boxes, a platform and a ramp."
+  ]
+ },
+ "hw_seattle_slow": {
+  "file": "videos/hw_seattle_slow.mp4",
+  "poster": "videos/hw_seattle_slow.jpg",
+  "seconds": 10.27,
+  "mb": 1.61,
+  "crf": 26,
+  "width": 1280,
+  "group": "stairs and rolling stones 0.5 m s",
+  "pieces": [
+   "p36"
+  ],
+  "subtitles": [
+   "The robot crosses stairs and equipment cases on casters at 0.5 m/s.",
+   "The safety rope stays slack."
+  ]
+ },
+ "hw_seattle_fast": {
+  "file": "videos/hw_seattle_fast.mp4",
+  "poster": "videos/hw_seattle_fast.jpg",
+  "seconds": 10.9,
+  "mb": 1.79,
+  "crf": 26,
+  "width": 1280,
+  "group": "stairs and rolling stones 1 m s",
+  "pieces": [
+   "p37",
+   "p38",
+   "p39"
+  ],
+  "subtitles": [
+   "It crosses the same course at 1.0 m/s.",
+   "The case slides under its foot, and the robot keeps its balance."
+  ]
+ },
+ "hw_pallets": {
+  "file": "videos/hw_pallets.mp4",
+  "poster": "videos/hw_pallets.jpg",
+  "seconds": 10.0,
+  "mb": 0.72,
+  "crf": 26,
+  "width": 1280,
+  "group": "pallet laps",
+  "pieces": [
+   "p40"
+  ],
+  "subtitles": [
+   "turns around at each end."
+  ]
+ },
+ "hw_escalator": {
+  "file": "videos/hw_escalator.mp4",
+  "poster": "videos/hw_escalator.jpg",
+  "seconds": 16.33,
+  "mb": 2.95,
+  "crf": 26,
+  "width": 1280,
+  "group": "escalator",
+  "pieces": [
+   "p41",
+   "p42"
+  ],
+  "subtitles": [
+   "The robot walks up a running escalator.",
+   "It steps onto the moving steps and rides up.",
+   "It steps off at the top."
+  ]
+ },
+ "hw_outdoor": {
+  "file": "videos/hw_outdoor.mp4",
+  "poster": "videos/hw_outdoor.jpg",
+  "seconds": 40.1,
+  "mb": 9.78,
+  "crf": 32,
+  "width": 1280,
+  "group": "outdoor walk uncut",
+  "pieces": [
+   "p43",
+   "p44",
+   "p45",
+   "p46",
+   "p47",
+   "p48",
+   "p49"
+  ],
+  "subtitles": [
+   "The robot walks outdoors without a harness, in one continuous take.",
+   "It steps down a curb and over fallen branches.",
+   "It steps over a fallen branch and down onto the moss.",
+   "It crosses a parking lot.",
+   "It climbs a steep grass bank.",
+   "It walks along the top of the bank.",
+   "It walks back down."
+  ]
+ }
+}
