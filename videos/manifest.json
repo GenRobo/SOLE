@@ -214,21 +214,6 @@
   ],
   "subtitles": []
  },
- "hw_course": {
-  "file": "videos/hw_course.mp4",
-  "poster": "videos/hw_course.jpg",
-  "seconds": 14.1,
-  "mb": 2.05,
-  "crf": 26,
-  "width": 1280,
-  "group": "stones and stairs",
-  "pieces": [
-   "p35"
-  ],
-  "subtitles": [
-   "The robot climbs stairs, then crosses two boxes, a platform and a ramp."
-  ]
- },
  "hw_seattle_slow": {
   "file": "videos/hw_seattle_slow.mp4",
   "poster": "videos/hw_seattle_slow.jpg",
