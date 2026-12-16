@@ -3,6 +3,8 @@ name = "sole"
 version = "0.1.0"
 description = "SOLE: simulated foot drops for perceptive humanoid locomotion"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 # The simulation stack (torch, warp, newton, mujoco_warp, isaaclab) comes from Isaac Lab's own environment:
 # see scripts/setup/setup_env.sh, which creates .venv and installs this package into it.
@@ -12,7 +14,7 @@ dependencies = ["numpy", "scipy", "onnx", "onnxruntime", "trimesh", "viser"]
 dev = ["pytest", "ruff"]
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]  # SPDX license field
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]

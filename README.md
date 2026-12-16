@@ -191,3 +191,10 @@ tools/          packaging of the released models
 - The 13 held-out terrain kinds re-implement terrains of [AME-2](https://arxiv.org/abs/2601.08485) and
   [Watch Your Step](https://arxiv.org/abs/2610.29612).
 - The MID-360 scan pattern comes from [Omni-Perception](https://github.com/aCodeDog/OmniPerception).
+
+## License
+
+The code and the released models are under the [MIT License](LICENSE). Code adapted from supermimic_vibed keeps its own
+MIT notice (`third_party/supermimic_vibed_LICENSE`), and the MuJoCo Warp wheel and patches in `third_party/mujoco_warp`
+keep MuJoCo Warp's Apache 2.0 license. The G1 description that `scripts/setup/get_assets.sh` downloads is Unitree's
+(BSD-3-Clause).
