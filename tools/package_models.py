@@ -11,6 +11,7 @@ records, writes SHA256SUMS and packs everything into sole_models_<tag>.tar.gz fo
 
 import argparse
 import hashlib
+import json
 import os
 import shutil
 import tarfile
@@ -86,7 +87,19 @@ def main():
         prov.pop("host", None)
         prov.update(perception_model=ck["args"]["perception_model"], stability=ck["args"]["stability"])
         torch.save(ck, os.path.join(models, f"{name}.pt"))
-    shutil.copytree(a.bundle_sole_g1, os.path.join(models, "bundle_sole_g1"), dirs_exist_ok=True)
+    bundle = os.path.join(models, "bundle_sole_g1")
+    shutil.copytree(a.bundle_sole_g1, bundle, dirs_exist_ok=True)
+    # the bundle's meta.json names its sources by the export machine's paths: name the released files instead
+    meta = json.load(open(os.path.join(bundle, "meta.json")))
+    meta["source"].update(
+        policy="data/models/policy_sole_g1.pt",
+        policy_sha256=sha256(os.path.join(models, "policy_sole_g1.pt")),
+        perception="data/models/encoder_sole.pt",
+        perception_sha256=sha256(os.path.join(models, "encoder_sole.pt")),
+    )
+    if "task" in meta:
+        meta["task"]["stability_source"] = "data/models/label_model.pt"
+    json.dump(meta, open(os.path.join(bundle, "meta.json"), "w"), indent=1)
     with open(os.path.join(models, "SHA256SUMS"), "w") as f:
         for root, _, files in sorted(os.walk(models)):
             for fn in sorted(files):

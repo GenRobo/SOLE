@@ -1,5 +1,7 @@
 # SOLE Searching: Simulated Foot Drops for Perceptive Humanoid Locomotion
 
+[Paper](https://arxiv.org/abs/2612.01397) | [Website](https://genrobo.github.io/SOLE/)
+
 <p align="center">
   <img src="docs/media/hardware.gif" width="720" alt="A Unitree G1 running SOLE walks up a running escalator, crosses stairs and equipment cases, and climbs a grass bank outdoors">
 </p>
@@ -108,13 +110,14 @@ bash scripts/benchmark.sh data/models/policy_sole.pt sole
 python scripts/benchmark_table.py sole
 ```
 
-The released policies give these success rates (%). A rerun differs by about one point, up to two on `hard`, since
-the GPU physics is not bit-reproducible.
+The released policies give these success rates (%). Every policy starts from the same poses with the same randomized
+dynamics, but a rerun still differs by about one point, up to two on `hard`, since the GPU physics is not
+bit-reproducible.
 
 | Policy | all | light | full | held | hard |
 |---|---|---|---|---|---|
-| `policy_sole.pt` | 95.1 | 94.3 | 92.9 | 91.8 | 75.3 |
-| `policy_heights_only.pt` | 88.6 | 87.7 | 84.8 | 85.2 | 48.2 |
+| `policy_sole.pt` | 95.6 | 94.5 | 93.2 | 93.5 | 76.3 |
+| `policy_heights_only.pt` | 88.9 | 87.8 | 84.5 | 85.7 | 46.4 |
 
 `all`: the 34 kinds, nominal dynamics. `light`, `full`: the same under domain randomization. `held`: the 13 held-out
 kinds. `hard`: the top two levels of the 12 kinds where footholds matter most (stones, rocks, pallets, beams, slats,
@@ -122,8 +125,8 @@ climbs, hurdles).
 
 ## Training
 
-Every script defaults to the settings of the released models and reads the released upstream models in
-`data/models/`. To chain your own, pass `--label_model` and `--encoder`.
+Every script reads the released upstream models in `data/models/` and defaults to the settings of the released models,
+except for the optimizer (below). To chain your own models, pass `--label_model` and `--encoder`.
 
 ```sh
 # foot drops (seeds 1000-1007 train, 2000 validates), then the label model
@@ -140,14 +143,23 @@ python scripts/train_label_model.py --out runs/label_model.pt
 python scripts/train_encoder.py --name sole_s1 --stage 1
 python scripts/train_encoder.py --name sole --stage 2 --init runs/encoder/sole_s1/model.pt
 
-# the policy: 26k iterations, about 7.5 h on one 96 GB GPU (RTX PRO 6000)
+# the policy: 26k iterations, about 7 h on one 96 GB GPU (RTX PRO 6000)
 python scripts/train_policy.py --log_dir runs/sole
 python scripts/train_policy.py --preset heights_only --log_dir runs/heights_only
 
 # the G1 fine-tune
 python scripts/train_policy.py --preset natural_gait --init runs/sole/ckpt_026000.pt \
   --log_dir runs/sole_g1
+
+# or a smooth walk from scratch in one run: soft landings and a steady upper body
+python scripts/train_policy.py --preset smooth --log_dir runs/smooth
 ```
+
+The `smooth` preset lands about half as hard as `policy_sole_g1.pt` in simulation, at a similar success rate, but climbs
+stairs with steps above about 21 cm less reliably. We have not run it on the robot yet.
+
+Since the paper, we train the policy and the dynamics model with the Muon optimizer instead of Adam. The released models
+were trained with Adam; pass `--adam` to train as in the paper.
 
 Checkpoints hold the full training state, and `--resume` continues from any of them.
 
@@ -181,6 +193,19 @@ tests/          unit tests (python -m pytest)
 tools/          packaging of the released models
 ```
 
+## Citation
+
+```bibtex
+@article{sood2026sole,
+  title   = {SOLE Searching: Simulated Foot Drops for Perceptive Humanoid Locomotion},
+  author  = {Sood, Shivam and N, Viswesh and Sendhil Kumar, Somnath and Kwak, Sangkyung and
+             Lew, Jeric and Deolasee, Srujan and Kim, JungEun and He, Chengyang and
+             Huang, Jonathan and Sartoretti, Guillaume Adrien},
+  journal = {arXiv preprint arXiv:2612.01397},
+  year    = {2026}
+}
+```
+
 ## Acknowledgements
 
 - The trainer follows [SuperMimic](https://arxiv.org/abs/2610.28480) and adapts code from Chong Zhang's
@@ -190,7 +215,9 @@ tools/          packaging of the released models
   with the patches in `third_party/mujoco_warp`.
 - The 13 held-out terrain kinds re-implement terrains of [AME-2](https://arxiv.org/abs/2601.08485) and
   [Watch Your Step](https://arxiv.org/abs/2610.29612).
-- The MID-360 scan pattern comes from [Omni-Perception](https://github.com/aCodeDog/OmniPerception).
+- The MID-360 scan pattern is Livox's, from their
+  [livox_laser_simulation](https://github.com/Livox-SDK/livox_laser_simulation) (MIT License); we took it from
+  [Omni-Perception](https://github.com/aCodeDog/OmniPerception).
 
 ## License
 

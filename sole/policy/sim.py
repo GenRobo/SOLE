@@ -30,6 +30,7 @@ from isaaclab.utils import configclass, instantiate, replace
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from newton import ModelFlags
 
+from sole.policy.forces import FootForces
 from sole.policy.mdp import (
     CONTROL_DT,
     XI_DIM,
@@ -170,16 +171,19 @@ class LocoSim:
         cmd_vy: float = 0.3,
         eval_dr: bool = False,
         dr_group: torch.Tensor | None = None,
+        foot_forces: bool = False,
     ):
         """``make_mdp(hm, default_q, kp, kd, alpha, effort)``: the LocoMDP on the simulator's height map
         (sole.policy.task.mdp_factory). ``eval_mode``: nominal friction and joints, no resets or tile sampler (the
         caller places the robots), no training-only touchdown rule; ``eval_dr``: the ``sim2real`` randomization in
-        eval_mode; ``dr_group`` (N,) (eval_mode): each robot's own set, DR_NONE, DR_LITE or DR_FULL."""
+        eval_mode; ``dr_group`` (N,) (eval_mode): each robot's own set, DR_NONE, DR_LITE or DR_FULL. ``foot_forces``: each step also
+        returns "ff", every foot's peak contact force over it (sole.policy.forces)."""
         self.device = dev = sim_cfg.device
         self.cmd_vx, self.cmd_vy = cmd_vx, (-cmd_vy, cmd_vy)  # command speed ranges (vx < 0: backward)
         self.sim = SimulationContext(sim_cfg)
         self.scene = instantiate(scene_cfg(num_envs, hscale, proportions, seed, num_rows, num_cols, terrain_kw))
         self.sim.reset()
+        self.forces = FootForces(self.sim.backend_manager, num_envs, dev) if foot_forces else None
         self.robot = self.scene["robot"]
         assert list(self.robot.joint_names) == G1_JOINT_NAMES, self.robot.joint_names
         self.terrain = self.scene.terrain
@@ -276,6 +280,11 @@ class LocoSim:
         # the training-only touchdown rule's current threshold (falls), set by the trainer every iteration; None: no
         # rule
         self.term_unsafe: float | None = None
+        # train_policy --unsafe_imag_only: the rule's threshold, for counting its touchdowns (terrain_stats' unsafe_td);
+        # nothing ends on it in the simulator
+        self.unsafe_watch: float | None = None
+        self._watch_hits = torch.zeros((), device=self.device)
+        self._watch_td = torch.zeros((), device=self.device)
         # each foot's contact after the last step (a touchdown is a contact that begins): both down after a reset, so a
         # robot's first touchdown follows a lift-off (as the trainer's touchdown stats and
         # ReplayBuffer.hindsight_footholds)
@@ -410,15 +419,17 @@ class LocoSim:
         target = self.default_q + xi[:, 1:30] + self.alpha * a_app
         self.robot.set_joint_position_target_index(target=target)
         self.scene.write_data_to_sim()
+        if self.forces is not None:
+            self.forces.clear()
         self.sim.step(render=False)
         self.scene.update(CONTROL_DT)
         S1 = self.state()
         g1 = self.mdp.geometry(S1)
-        r, terms = self.mdp.reward(
-            S, S1, g1, a, a_prev, cmd, xi, terms=True, xi2=xi2, a_prev2=a_prev2 if self.sim2real else None, push=push
-        )
+        a2 = a_prev2 if self.sim2real else None
+        fl = None if self.mdp.stab is None else self.mdp.foot_logit(S1, g1, xi)  # once, for the hazard and the ends
+        r, terms = self.mdp.reward(S, S1, g1, a, a_prev, cmd, xi, terms=True, xi2=xi2, a_prev2=a2, push=push, logit=fl)
         contact = self.mdp.foot_contact(g1, soft=False)
-        why = self.falls(S1, g1, xi, contact)
+        why = self.falls(S1, g1, xi, contact, fl)
         term = torch.stack(tuple(why.values()), -1).any(-1)
         bad = ~torch.isfinite(flatten_state(S1)).all(-1)
         term = term | bad
@@ -470,6 +481,8 @@ class LocoSim:
             "nonfinite": bad,
             "oob": oob,
         }
+        if self.forces is not None:
+            out["ff"] = torch.nan_to_num(self.forces.read())
         self.ep_ret += r
         self.ep_step = ep_step + 1
         self.con_prev = contact.clone()  # a copy: reset writes into it, out["contact1"] keeps the step's contacts
@@ -491,21 +504,26 @@ class LocoSim:
             self.reset(ids, term[ids], bad[ids])
         return out
 
-    def falls(self, S1, g1, xi, contact: torch.Tensor) -> dict:
+    def falls(self, S1, g1, xi, contact: torch.Tensor, logit: torch.Tensor | None = None) -> dict:
         """What ends an episode at ``S1``: the fall rules (LocoMDP.termination_parts) and, in training with
         ``term_unsafe`` set, "unsafe": a foot whose contact (``contact`` (N, 2), at S1) began this step on ground the
         label model on the true terrain expects to fail (LocoMDP.unsafe_touchdown). Never in eval_mode, so evaluations
-        count only falls."""
+        count only falls. ``logit``: the label model's at ``S1`` (LocoMDP.foot_logit), if at hand."""
         why = self.mdp.termination_parts(S1, g1)
         if self.term_unsafe is not None and not self.eval_mode:
-            why["unsafe"] = self.mdp.unsafe_touchdown(S1, g1, xi, contact & ~self.con_prev, self.term_unsafe)
+            why["unsafe"] = self.mdp.unsafe_touchdown(S1, g1, xi, contact & ~self.con_prev, self.term_unsafe, logit)
             if (
                 self.mdp.unsafe_skip is not None
             ):  # the spared share (terrain_stats' unsafe_spared): the rule without the skip
                 td = contact & ~self.con_prev
-                hit = td & (torch.sigmoid(self.mdp.foot_logit(S1, g1, xi)) < self.term_unsafe)
+                logit = self.mdp.foot_logit(S1, g1, xi) if logit is None else logit
+                hit = td & (torch.sigmoid(logit) < self.term_unsafe)
                 self._unsafe_hits += hit.any(-1).sum()
                 self._unsafe_spared += (hit.any(-1) & ~why["unsafe"]).sum()
+        elif self.unsafe_watch is not None and not self.eval_mode:  # --unsafe_imag_only: counted, nothing ends
+            td = contact & ~self.con_prev
+            self._watch_hits += self.mdp.unsafe_touchdown(S1, g1, xi, td, self.unsafe_watch, logit).sum()
+            self._watch_td += td.any(-1).sum()
         return why
 
     def _pushes(self, who: torch.Tensor | None = None):
@@ -555,6 +573,9 @@ class LocoSim:
         if self.mdp.unsafe_skip is not None:
             out["unsafe_spared"] = float(self._unsafe_spared / self._unsafe_hits.clamp(min=1))
             self._unsafe_spared.zero_(), self._unsafe_hits.zero_()
+        if self.unsafe_watch is not None:  # robot-steps with a touchdown on the rule's unsafe ground, of those with one
+            out["unsafe_td"] = float(self._watch_hits / self._watch_td.clamp(min=1))
+            self._watch_hits.zero_(), self._watch_td.zero_()
         for k, name in enumerate(self.kind_names):
             m = cols_per_kind[ty] == k
             if m.any():

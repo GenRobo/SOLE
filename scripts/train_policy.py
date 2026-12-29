@@ -18,11 +18,16 @@ Configurations (--preset):
     heights_only    the baseline: the heights-only encoder, no touchdown patch, no affordance anywhere in training
     natural_gait    the fine-tune that runs on the G1: from a SOLE checkpoint (--init), with smoothness and upper-body
                     terms and mirrored imagination starts
+    smooth          a smooth walk from scratch in one run: soft landings and a steady upper body
+
+Since the paper, Muon trains the hidden matrices of the policy and the dynamics model; --adam trains everything with Adam,
+as the paper's runs did.
 
 Examples:
     python scripts/train_policy.py --log_dir runs/sole
     python scripts/train_policy.py --preset heights_only --log_dir runs/heights_only
     python scripts/train_policy.py --preset natural_gait --init runs/sole/ckpt_026000.pt --log_dir runs/sole_g1
+    python scripts/train_policy.py --preset smooth --log_dir runs/smooth
 """
 
 from __future__ import annotations
@@ -56,6 +61,7 @@ import sole.policy.replay as replay
 import sole.policy.task as task
 from sole.affordance.label_model import NOMINAL_PELVIS, load_label_model
 from sole.encoder.online import OnlinePerception, PerceivedMap
+from sole.policy.forces import NUM_FEET, ForceEstimator, landing_cost
 from sole.policy.mdp import (
     CONTROL_DT,
     CRITIC_DIM,
@@ -73,6 +79,7 @@ from sole.policy.mdp import (
     normalize_xi2,
     unflatten_state,
 )
+from sole.policy.muon import Muon, hidden_matrices, muon_step
 from sole.policy.networks import Critic, Policy, QueryHead, WorldModel
 from sole.policy.replay import ReplayBuffer
 from sole.policy.sim import LocoSim, make_sim
@@ -87,6 +94,12 @@ torch.manual_seed(args.seed)
 networks.AMP_DTYPE = torch.bfloat16 if args.amp == "bf16" else None
 dev = args.device or "cuda:0"
 os.makedirs(args.log_dir, exist_ok=True)
+assert not (args.resume and args.init), "--resume continues a run, --init starts a new one from it: pick one"
+SRC = args.resume or args.init
+ck = torch.load(SRC, map_location=dev) if SRC else None
+if args.resume and args.muon != ck["args"].get("muon", False):  # runs before Muon trained with Adam
+    args.muon = not args.muon
+    print(f"--resume: the run trains with {'Muon' if args.muon else 'Adam'}, and goes on with it", flush=True)
 with open(os.path.join(args.log_dir, "args.json"), "w") as f:
     json.dump(vars(args), f, indent=2)
 
@@ -94,6 +107,17 @@ K = args.k_queries
 N_SUP = 4  # lookups that regress footholds: (next, next-next) touchdown x (left, right) foot
 Hh, HZ = args.hist, args.horizon
 TERM_UNSAFE = args.term_unsafe > 0
+# --unsafe_imag_only: the touchdown rule ends imagined rollouts only; the simulator ends episodes on falls alone
+UNSAFE_IMAG = args.unsafe_imag_only
+assert not UNSAFE_IMAG or TERM_UNSAFE, "--unsafe_imag_only moves --term_unsafe's rule into imagination: set it"
+
+
+def ramp_at(it: int, ramp: str) -> float:
+    """The share of its weight a term has at iteration ``it``: 0 until A, then linearly to 1 at B (``ramp`` "A,B")."""
+    lo, hi = (int(v) for v in ramp.split(","))
+    return min(max(it - lo, 0) / max(hi - lo, 1), 1.0)
+
+
 LEAD = args.w_lead_sym != 0
 GOAL_DIM = inputs.goal_dim(K, sigma=args.q_sigma, patch=args.q_patch)
 WM_IN = INV_DIM + 29 + XI_DIM + S2R_WM_EXTRA + WM_TERRAIN_DIM
@@ -111,8 +135,14 @@ wm = WorldModel(WM_IN).to(dev)
 pi = Policy(PROPRIO_DIM, GOAL_DIM, hist=Hh, dec_hidden=[int(x) for x in args.dec_hidden.split(",")]).to(dev)
 critic = Critic(CRITIC_IN).to(dev)
 qhead = QueryHead(PROPRIO_DIM, Hh, K, map_dim=HEAD_GRID.shape[0], x_range=(-args.q_back, 1.2), extra=1).to(dev)
-opt_wm = torch.optim.Adam(wm.parameters(), lr=args.lr)
-opt_pi = torch.optim.Adam(pi.parameters(), lr=args.lr, betas=(0.9, 0.95))
+MUON_WM = hidden_matrices(wm.net) if args.muon else []
+MUON_PI = hidden_matrices(pi.enc, pi.dec) if args.muon else []
+_mu = {id(p) for p in MUON_WM + MUON_PI}  # Adam trains the rest
+opt_wm = torch.optim.Adam([p for p in wm.parameters() if id(p) not in _mu], lr=args.lr)
+opt_pi = torch.optim.Adam([p for p in pi.parameters() if id(p) not in _mu], lr=args.lr, betas=(0.9, 0.95))
+opt_wm_mu = Muon(MUON_WM, lr=args.lr) if args.muon else None
+opt_pi_mu = Muon(MUON_PI, lr=args.lr) if args.muon else None
+MUONS = {"opt_wm_mu": opt_wm_mu, "opt_pi_mu": opt_pi_mu} if args.muon else {}
 opt_v = torch.optim.Adam(critic.parameters(), lr=args.lr)
 opt_q = torch.optim.Adam(qhead.parameters(), lr=args.q_lr, betas=(0.9, 0.95))
 NETS = {
@@ -121,16 +151,30 @@ NETS = {
     "critic": (critic, opt_v, "opt_v"),
     "qhead": (qhead, opt_q, "opt_q"),
 }
+FORCE = args.w_foot_force != 0  # the feet's peak forces, estimated from the motion
+if FORCE:
+    ff = ForceEstimator(WM_IN).to(dev)
+    opt_ff = torch.optim.Adam(ff.parameters(), lr=5e-4)  # its own rate, never decayed: it follows the policy's gait
+    NETS["ff"] = (ff, opt_ff, "opt_ff")
+FORCE_W = torch.zeros((), device=dev)  # its weight now (a tensor: the learner's graphs read it)
 
 start_it, wall_offset, sim_steps = 0, 0.0, 0
-assert not (args.resume and args.init), "--resume continues a run, --init starts a new one from it: pick one"
-SRC = args.resume or args.init
-ck = None
 if SRC:
-    ck = torch.load(SRC, map_location=dev)
+    # a run started from one that trained with the other optimizer takes its networks, not these optimizers' states
+    same_opt = args.muon == ck["args"].get("muon", False)
     for name, (net, opt, opt_key) in NETS.items():
+        if name == "ff" and args.init and name not in ck:  # from a run without the estimator: it starts afresh
+            continue
         net.load_state_dict(ck[name])
-        opt.load_state_dict(ck[opt_key])
+        if same_opt or name not in ("wm", "pi"):
+            opt.load_state_dict(ck[opt_key])
+    if same_opt:
+        for opt_key, opt in MUONS.items():
+            opt.load_state_dict(ck[opt_key])
+    else:
+        print(
+            f"{SRC} trained with the other optimizer (--muon, --adam): the policy's and the dynamics model's start afresh"
+        )
     if args.resume:
         start_it, wall_offset, sim_steps = ck["iteration"], ck["wall_time"], ck["sim_steps"]
 # a fine-tune (and a resumed one) starts without the world-model-only phase
@@ -265,28 +309,42 @@ def _wm_err(S_hat, s1, mask):
     return (e * mask).sum() / s1.shape[0], e[:, -1], parts
 
 
+def _force_loss(s, s1, a, xi, a_prev, a_prev2, xi2, push, true, mask):
+    """The force estimator on single transitions: the feet's peak forces ``true`` from the true motion."""
+    with torch.no_grad():
+        S, S1 = unflatten_state(s), unflatten_state(s1)
+        ex = inputs.s2r_extra(S, a_prev, a_prev2, normalize_xi2(xi2), push)
+        x = wm_inputs(S, mdp.geometry(S), a, normalize_xi(xi), ex)
+        d = wm.increments(S, S1)
+    return ff.loss(ff(wm, x, d), true, mask)
+
+
 def _imag_step(S, g, o_hist, a_prev, xi, xi_n, cmd, a_prev2, xi2, xi2_n, push_w, pm, age, unsafe=None):
     """One imagined step from state ``S``. ``pm``: the encoder maps at the rollout's start, held over the horizon.
     ``unsafe`` (TERM_UNSAFE): the logit of the touchdown threshold; the rollout then also ends softly at an imagined
-    touchdown below it, as the simulator's episode would, and that end is returned last."""
+    touchdown below it, and that end is returned with it. Last, the feet's estimated peak forces (--w_foot_force)."""
     goal, _ = policy_goal(S, cmd, o_hist, grad_queries=True, pm=pm, age=age)
     a = pi(o_hist, goal)
     ex = inputs.s2r_extra(S, a_prev, a_prev2, xi2_n, push_w)
-    S1 = wm.step(S, wm_inputs(S, g, a, xi_n, ex))
+    x = wm_inputs(S, g, a, xi_n, ex)
+    S1 = wm.step(S, x)
+    force = ff(wm, x, wm.increments(S, S1)) if FORCE else None
     g1 = mdp.geometry(S1)
-    r = mdp.reward(S, S1, g1, a, a_prev, cmd, xi, xi2=xi2, g0=g, a_prev2=a_prev2, push=push_w)
+    fl = None if mdp.stab is None else mdp.foot_logit(S1, g1, xi)  # once, for the hazard and the unsafe end
+    r = mdp.reward(S, S1, g1, a, a_prev, cmd, xi, xi2=xi2, g0=g, a_prev2=a_prev2, push=push_w, logit=fl)
     d = mdp.soft_termination(S1, g1)
     du = None
     if unsafe is not None:  # an end of its own besides the soft falls, combined as soft_termination combines its parts
-        du = mdp.soft_unsafe_touchdown(S1, g, g1, xi, unsafe)
+        du = mdp.soft_unsafe_touchdown(S1, g, g1, xi, unsafe, logit=fl)
         d = 1 - (1 - d) * (1 - du)
     o1 = mdp.add_noise(mdp.proprio(S1, a, xi))
     o_hist = torch.cat((o_hist[:, 1:], o1.unsqueeze(1)), 1)
-    return S1, g1, a, o_hist, r, d, du
+    return S1, g1, a, o_hist, r, d, du, force
 
 
 wm_rollout = torch.compile(_wm_rollout) if args.compile else _wm_rollout
 wm_err = torch.compile(_wm_err) if args.compile else _wm_err
+force_loss = torch.compile(_force_loss) if args.compile else _force_loss
 imag_step = torch.compile(_imag_step) if args.compile else _imag_step
 
 
@@ -344,18 +402,28 @@ def running_prod(x: torch.Tensor) -> torch.Tensor:
 
 
 def _wm_fit(w: dict):
-    """One world-model fit on the windows ``w``: rollout, loss, backward pass, clipping and the Adam step."""
+    """One world-model fit on the windows ``w``: rollout, loss, backward pass, clipping and the optimizers' steps; with
+    --w_foot_force also one of the force estimator, on each window's first transition."""
     S_hat = wm_rollout(w["s"], w["a"], w["xi"], w["a_prev"], w["a_prev2"], w["xi2"], w["push"])
     loss, e_last, parts = wm_err(S_hat, w["s1"], w["mask"])
     wm.zero_grad(set_to_none=True)
     loss.backward()
     gn = nn.utils.clip_grad_norm_(wm.parameters(), 1.0)
     adam_step(opt_wm, gn)
+    muon_step(opt_wm_mu, gn)
+    curves = [parts, gn.detach()[None]]
+    if FORCE:
+        first = [w[k][:, 0] for k in ("s", "s1", "a", "xi", "a_prev", "a_prev2", "xi2", "push", "ff", "mask")]
+        f_loss, f_curves = force_loss(*first)
+        ff.zero_grad(set_to_none=True)
+        f_loss.backward()
+        adam_step(opt_ff, nn.utils.clip_grad_norm_(ff.parameters(), 1.0))
+        curves.append(f_curves.detach())
     m = w["mask"][:, -1]
     return (
         loss.detach() / args.wm_window,
         (e_last.detach() * m).sum() / m.sum().clamp(min=1),
-        torch.cat((parts, gn.detach()[None])),
+        torch.cat(curves),
     )
 
 
@@ -412,7 +480,8 @@ class Graphed:
         return self.out
 
 
-_wm_graph = Graphed(_wm_fit, [opt_wm]) if LEARNER_GRAPHS else None
+_wm_opts = [o for o in (opt_wm, opt_wm_mu, opt_ff if FORCE else None) if o is not None]
+_wm_graph = Graphed(_wm_fit, _wm_opts) if LEARNER_GRAPHS else None
 _wm_win: dict | None = None  # the static windows the world model's graph reads
 _gc_frozen = False
 
@@ -434,7 +503,8 @@ mirror_stats: list = []  # per update (--mirror_starts): imagined return and sur
 lead_pen: list = []  # per update: mean step-lead penalty kernel per gated imagined touchdown
 lead_dev: list = []  # per update: mean |lead - the other foot's last lead| [m] per gated imagined touchdown
 lead_tds: list = []  # per update: gated imagined touchdowns per rollout
-SIDE_LISTS = (imag_unsafe, mirror_stats, lead_pen, lead_dev, lead_tds)
+force_stats: list = []  # per update (--w_foot_force): the imagined steps' mean landing cost and force on a loaded foot
+SIDE_LISTS = (imag_unsafe, mirror_stats, lead_pen, lead_dev, lead_tds, force_stats)
 UNSAFE_LOGIT = torch.full(
     (), -math.inf, device=dev
 )  # logit of the current touchdown threshold (a tensor: no recompiles)
@@ -490,9 +560,11 @@ def _pi_core_body(s: dict, h: dict, pm, w: torch.Tensor, step_pi: bool):
     o_hist = obs_history(h)
     set_requires_grad(wm, False)
     set_requires_grad(critic, False)
+    if FORCE:
+        set_requires_grad(ff, False)
     g = mdp.geometry(S)
     S0, g0 = S, g
-    Ss, Gs, rs, ds, dus = [], [], [], [], []
+    Ss, Gs, rs, ds, dus, fs = [], [], [], [], [], []
     # each robot's map refreshes every perception period, its latency late; the believed position is where the robot was
     # at that scan
     age, lat = s["map_age"].long(), s["map_lat"].long()
@@ -505,7 +577,7 @@ def _pi_core_body(s: dict, h: dict, pm, w: torch.Tensor, step_pi: bool):
     for t in range(HZ):
         a_before = a_prev
         con_before = mdp.foot_contact(g) if LEAD else None
-        S, g, a_prev, o_hist, r, d, du = imag_step(
+        S, g, a_prev, o_hist, r, d, du, force = imag_step(
             S,
             g,
             o_hist,
@@ -523,6 +595,9 @@ def _pi_core_body(s: dict, h: dict, pm, w: torch.Tensor, step_pi: bool):
         )
         if TERM_UNSAFE:
             dus.append(du)
+        if FORCE:
+            r = r + FORCE_W * CONTROL_DT * landing_cost(force)
+            fs.append(force.detach())
         if LEAD:
             # step-lead symmetry: at each soft touchdown while walking straight, how far the landing foot leads the other
             # foot, against how far the other foot led at its own last touchdown. No step length or cadence is prescribed.
@@ -567,15 +642,19 @@ def _pi_core_body(s: dict, h: dict, pm, w: torch.Tensor, step_pi: bool):
         lead_pen.append(lead_sums[1] / lead_sums[0].clamp(min=1e-6))
         lead_dev.append(lead_sums[2] / lead_sums[0].clamp(min=1e-6))
         lead_tds.append(lead_sums[0] / B)
+    if FORCE:
+        f = torch.stack(fs)
+        force_stats.append(torch.stack((landing_cost(f).mean(), (f * (f > 0.2)).sum() / (f > 0.2).sum().clamp(min=1))))
     if TERM_UNSAFE:
         imag_unsafe.append(((c_t * torch.stack(dus)).detach().sum(0) * w).sum() / w.sum().clamp(min=1))
-    opt_pi.zero_grad(set_to_none=True)
+    pi.zero_grad(set_to_none=True)
     opt_q.zero_grad(set_to_none=True)
     if step_pi:
         loss.backward()  # also reaches the query head through the lookups (its step follows in _q_core)
         gn = nn.utils.clip_grad_norm_(pi.parameters(), 1.0)
         nn.utils.clip_grad_value_(pi.parameters(), 0.1)
         adam_step(opt_pi, gn)
+        muon_step(opt_pi_mu, gn)
     else:  # critic warm-up: a critic fitted to other rewards would steer the first policy steps
         gn = torch.zeros((), device=dev)
     # the critic's inputs along the rollouts (no random draws: computed here, fitted after the query head's step)
@@ -709,7 +788,11 @@ def policy_update(step_pi: bool):
     if LEARNER_GRAPHS:
         if step_pi not in _pi_graphs:
             _pi_graphs[step_pi] = (
-                Graphed(lambda s_, h_, pm_, w_: _pi_core(s_, h_, pm_, w_, step_pi), [opt_pi], SIDE_LISTS),
+                Graphed(
+                    lambda s_, h_, pm_, w_: _pi_core(s_, h_, pm_, w_, step_pi),
+                    [o for o in (opt_pi, opt_pi_mu) if o is not None],
+                    SIDE_LISTS,
+                ),
                 Graphed(_q_crit_core, [opt_q, opt_v], SIDE_LISTS),
             )
         g_pi, g_q = _pi_graphs[step_pi]
@@ -723,6 +806,8 @@ def policy_update(step_pi: bool):
     # _pi_core freezes the world model and the critic for imagination; thaw them for the next world-model fit
     set_requires_grad(wm, True)
     set_requires_grad(critic, True)
+    if FORCE:
+        set_requires_grad(ff, True)
     return out
 
 
@@ -754,7 +839,7 @@ REW_LOG = (
     "arm",
 )
 DBG_STEP = ("torque_sat", "act_abs", "base_h")
-TERM_WHY = ("height", "tilt", "pit") + (("unsafe",) if TERM_UNSAFE else ())
+TERM_WHY = ("height", "tilt", "pit") + (("unsafe",) if TERM_UNSAFE and not UNSAFE_IMAG else ())
 GAIT_J = [0, 6, 3, 9]  # left / right hip pitch, left / right knee (sole.robot.g1.G1_JOINT_NAMES)
 REW_PRESENT: list | None = None  # the reward terms the simulator reports (set at the first step)
 
@@ -764,7 +849,7 @@ make_mdp = task.mdp_factory(vars(args), kin, HEAD_GRID)
 env_kw = task.env_kwargs(vars(args))
 sim_cfg = make_sim(dev, **task.sim_kwargs(vars(args)))
 with launch_simulation(sim_cfg, args):
-    env = LocoSim(sim_cfg, args.num_envs, make_mdp, **env_kw)
+    env = LocoSim(sim_cfg, args.num_envs, make_mdp, **env_kw, foot_forces=FORCE)
     log_tiles(TILE_LOG)
     if SRC:  # the terrain sampler continues (--resume) or starts from the source run's (--init)
         sgs_state = ck.get("sgs")
@@ -789,6 +874,8 @@ with launch_simulation(sim_cfg, args):
     if args.mirror_starts:
         MWORLD = mirror.MirrorWorld(mdp, args.pi_batch, dev)
     TASK = task.resolved(vars(args), mdp)  # the configuration as built, saved with every checkpoint
+    if FORCE:
+        replay.FIELDS["ff"] = ((NUM_FEET,), torch.float32)
     # every transition keeps the ring slot, pose and age of the map the policy acted on
     replay.FIELDS["map_slot"] = ((), torch.int32)
     replay.FIELDS["map_pose"] = ((4,), torch.float32)
@@ -880,6 +967,12 @@ with launch_simulation(sim_cfg, args):
             out["bad_td"] = (td & (out["terms"]["hazard_feet"] > 0.25)).any(-1)
             if store:
                 buffer.add(out)
+            if FORCE:  # how hard the feet land: the cost, a loaded foot's mean force and how often it is over 2 weights
+                f, on = out["ff"], out["ff"] > 0.2
+                n_on = on.sum().clamp(min=1)
+                stats["force"].append(
+                    torch.stack((landing_cost(f).mean(), (f * on).sum() / n_on, (f > 2).sum() / n_on))
+                )
             stats["hazard"].append(out["terms"]["hazard"].mean())
             stats["bad_td"].append((td & (out["terms"]["hazard_feet"] > 0.25)).sum())
             stats["td"].append(td.sum())
@@ -944,14 +1037,25 @@ with launch_simulation(sim_cfg, args):
                 "td",
                 "dbg",
                 "term_why",
+                "force",
             )
         }
 
-    def set_unsafe(it: int):
-        """The touchdown threshold at iteration ``it``, in the simulator and in imagination alike."""
+    unsafe_thr = nan = float("nan")  # the touchdown threshold now
+
+    def set_schedules(it: int):
+        """What changes with the iteration ``it``: the touchdown threshold, in the simulator and in imagination alike
+        (--unsafe_imag_only: in imagination, while the simulator counts its touchdowns), and the shares of their weights
+        that the upper-body terms and the landing cost have."""
+        global unsafe_thr
         if TERM_UNSAFE:
-            env.term_unsafe = task.unsafe_threshold(vars(args), it)
-            UNSAFE_LOGIT.fill_(float(torch.logit(torch.tensor(env.term_unsafe, dtype=torch.float64))))
+            unsafe_thr = task.unsafe_threshold(vars(args), it)
+            env.term_unsafe, env.unsafe_watch = (None, unsafe_thr) if UNSAFE_IMAG else (unsafe_thr, None)
+            UNSAFE_LOGIT.fill_(float(torch.logit(torch.tensor(unsafe_thr, dtype=torch.float64))))
+        if args.upper_ramp:
+            mdp.upper_scale.fill_(ramp_at(it, args.upper_ramp))
+        if FORCE:
+            FORCE_W.fill_(args.w_foot_force * ramp_at(it, args.foot_force_ramp))
 
     def gait_values() -> tuple:
         """Over robots with >= 3 finished stances per foot: the left/right stance-time asymmetry; over robots with >= 3
@@ -986,7 +1090,7 @@ with launch_simulation(sim_cfg, args):
 
     # --------------------------------------------------------------------------------------------- training loop
     stats = new_stats()
-    set_unsafe(start_it)
+    set_schedules(start_it)
     # every robot spawns at once and settles first: those steps are acted but not stored
     collect(SETTLE_STEPS, new_stats(), store=False)
     # a resumed or fine-tuned run starts with an empty replay buffer and no world-model-only phase: fill the world-model
@@ -1030,26 +1134,29 @@ with launch_simulation(sim_cfg, args):
         + [f"wm_e_{k}" for k in WM_PARTS]
         + [f"wm_rms_{k}" for k in WM_PARTS]
         + ["wm_gradnorm"]
+        + (["ff_rmse", "ff_r2", "ff_bias_hard"] if FORCE else [])
         + [f"rew_{k}" for k in REW_PRESENT]
         + ["td_rate", *DBG_STEP]
         + [f"fall_{k}" for k in TERM_WHY]
         + ["gait_si", "gait_lead", "gait_limp", "gait_hip", "gait_knee", "lead_pen", "lead_dev", "lead_tds"]
         + (["unsafe_ep_frac", "unsafe_thr", "imag_unsafe"] if TERM_UNSAFE else [])
+        + (["unsafe_td"] if UNSAFE_IMAG else [])
+        + (["upper_scale"] if args.upper_ramp else [])
         + (["imag_r_mirror", "imag_r_orig", "imag_surv_mirror", "imag_surv_orig"] if args.mirror_starts else [])
+        + (["ff_cost", "ff_load", "ff_hard", "imag_ff_cost", "imag_ff_load", "ff_w"] if FORCE else [])
     )
     if start_it == 0:
         log_f.write(",".join(cols) + "\n")
     t_start, t_log, step_acc = time.time() - wall_offset, time.time(), 0.0
     agg = {k: [] for k in ("wm", "wm8", "wmc", "pi", "v", "ir", "gn", "surv", "qe", "qv", "skip", "stale")}
-    nan = float("nan")
 
     def mean(x) -> float:
         return float(sum(float(v) for v in x) / max(len(x), 1)) if x else nan
 
     for it in range(start_it, args.iterations):
-        set_unsafe(it)
+        set_schedules(it)
         lr = lr_at(it)
-        for o in (opt_wm, opt_pi, opt_v):
+        for o in (opt_wm, opt_pi, opt_v, *MUONS.values()):
             for gp in o.param_groups:
                 gp["lr"] = lr
         for gp in opt_q.param_groups:
@@ -1117,10 +1224,20 @@ with launch_simulation(sim_cfg, args):
             row += (torch.stack(stats["term_why"]).sum(0) / max(sum(float(v) for v in stats["term"]), 1)).tolist()
             row += [*gait_last, mean(lead_pen), mean(lead_dev), mean(lead_tds)]
             if TERM_UNSAFE:
-                n_unsafe = float(torch.stack(stats["term_why"])[:, TERM_WHY.index("unsafe")].sum())
-                row += [n_unsafe / n_done, env.term_unsafe, mean(imag_unsafe)]
+                ends = [
+                    float(torch.stack(stats["term_why"])[:, i].sum()) for i, k in enumerate(TERM_WHY) if k == "unsafe"
+                ]
+                row += [sum(ends) / n_done, unsafe_thr, mean(imag_unsafe)]
+            if UNSAFE_IMAG:
+                row += [ts["unsafe_td"]]
+            if args.upper_ramp:
+                row += [float(mdp.upper_scale)]
             if args.mirror_starts:
                 row += torch.stack(mirror_stats).mean(0).tolist() if mirror_stats else [nan] * 4
+            if FORCE:  # in the simulator, in imagination, and the weight now
+                row += torch.stack(stats["force"]).mean(0).tolist()
+                row += torch.stack(force_stats).mean(0).tolist() if force_stats else [nan] * 2
+                row += [float(FORCE_W)]
             for lst in SIDE_LISTS:
                 lst.clear()
             log_f.write(",".join(f"{x:.6g}" if isinstance(x, float) else str(x) for x in row) + "\n")
@@ -1147,6 +1264,8 @@ with launch_simulation(sim_cfg, args):
                 "opt_pi": opt_pi.state_dict(),
                 "opt_v": opt_v.state_dict(),
                 "opt_q": opt_q.state_dict(),
+                **{k: o.state_dict() for k, o in MUONS.items()},
+                **({"ff": ff.state_dict(), "opt_ff": opt_ff.state_dict()} if FORCE else {}),
                 "iteration": it + 1,
                 "wall_time": time.time() - t_start,
                 "sim_steps": sim_steps,

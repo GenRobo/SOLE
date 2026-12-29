@@ -217,6 +217,8 @@ class LocoMDP:
         self.pit = None  # pit-floor map for cfg.term_pit_mask (pit_floor_map), set by LocoSim
         self.unsafe_skip = None  # 1 on the tiles of cfg.term_unsafe_skip (kind_tile_map), set by LocoSim in training
         self.lead_tiles = None  # tiles the trainer's step-lead term applies on (kind_tile_map), set by the trainer
+        # the upper-body terms' share of their weights now (train_policy --upper_ramp; a tensor: CUDA graphs read it)
+        self.upper_scale = torch.ones((), device=dev)
         # (B,) +-1 per imagined robot while its world is reflected across y = 0 (sole.policy.mirror), else None
         self.ysign = None
         mid, half = (kin.q_lo + kin.q_hi) / 2, (kin.q_hi - kin.q_lo) / 2
@@ -374,9 +376,11 @@ class LocoMDP:
             cond = torch.where(fl, cond * self.cond_mirror.to(cond.dtype), cond)
         return self.stab(f, cond)
 
-    def foot_hazard(self, S, g: dict, xi) -> torch.Tensor:
-        """Stance hazard of each foot (..., 2): clamp((HAZARD_SAFE - logit) / HAZARD_RANGE, 0, 1)."""
-        return ((HAZARD_SAFE - self.foot_logit(S, g, xi)) / HAZARD_RANGE).clamp(0, 1)
+    def foot_hazard(self, S, g: dict, xi, logit: torch.Tensor | None = None) -> torch.Tensor:
+        """Stance hazard of each foot (..., 2): clamp((HAZARD_SAFE - logit) / HAZARD_RANGE, 0, 1). ``logit``: S's
+        foot_logit, if at hand."""
+        logit = self.foot_logit(S, g, xi) if logit is None else logit
+        return ((HAZARD_SAFE - logit) / HAZARD_RANGE).clamp(0, 1)
 
     # ------------------------------------------------------------------ features
     def height_over_core(self, S, g) -> torch.Tensor:
@@ -469,12 +473,14 @@ class LocoMDP:
         tau = kp * (tgt - q) - kd * qd
         return torch.maximum(torch.minimum(tau, self.effort), -self.effort)
 
-    def reward(self, S0, S1, g1, a, a_prev, cmd, xi, terms: bool = False, xi2=None, g0=None, a_prev2=None, push=None):
+    def reward(self, S0, S1, g1, a, a_prev, cmd, xi, terms: bool = False, xi2=None, g0=None, a_prev2=None, push=None,
+               logit=None):  # fmt: skip
         """Reward of the transition S0 -> S1 (already multiplied by dt). ``cmd`` is the command at S0.
 
         ``xi2``: the sim2real context (None: the nominal robot). ``a_prev2``: the action two steps back, given under the
         full domain randomization, whose actuator delays are whole control steps. ``push`` (..., 3) [N]: the world push
-        over the step. ``g0``: S0's geometry, if at hand. With ``terms``, returns (reward, {term: value})."""
+        over the step. ``g0``: S0's geometry and ``logit``: S1's foot_logit, if at hand. With ``terms``, returns (reward,
+        {term: value})."""
         c = self.cfg
         p, R, v, w, q, qd = S1
         Rt = R.transpose(-1, -2)
@@ -555,11 +561,11 @@ class LocoMDP:
             if "torso_wb" in g1:
                 tw = g1["torso_wb"]
                 up["sway"] = tw[..., 0] ** 2 + tw[..., 1] ** 2 + (g1["torso_wz"] - w[..., 2]) ** 2
-                r = r + c.w_torso_sway * up["sway"] * CONTROL_DT
-            r = r + (c.w_waist_l1 * up["waist"] + c.w_arm_l1 * up["arm"]) * CONTROL_DT
+                r = r + self.upper_scale * c.w_torso_sway * up["sway"] * CONTROL_DT
+            r = r + self.upper_scale * (c.w_waist_l1 * up["waist"] + c.w_arm_l1 * up["arm"]) * CONTROL_DT
         hazard = hazard_feet = None
         if self.stab is not None:
-            hazard_feet = self.foot_hazard(S1, g1, xi)  # where each foot is, in contact or not
+            hazard_feet = self.foot_hazard(S1, g1, xi, logit)  # where each foot is, in contact or not
             hazard = (con * hazard_feet).sum(-1)
             r = r + c.w_hazard * hazard * CONTROL_DT
         if terms:
@@ -613,11 +619,11 @@ class LocoMDP:
     # The training-only touchdown rule (privileged): a foot touching down where the label model on the true terrain
     # expects the step to fail ends the episode. It is no fall rule: termination / termination_parts, which every
     # evaluation and deployment check reads, never include it; LocoSim.falls adds it in training only.
-    def unsafe_touchdown(self, S1, g1, xi, td: torch.Tensor, thr: float) -> torch.Tensor:
+    def unsafe_touchdown(self, S1, g1, xi, td: torch.Tensor, thr: float, logit=None) -> torch.Tensor:
         """(...) a foot touched down (``td`` (..., 2): its contact began this step) where the affordance is below
-        ``thr``, as the foot landed (its own yaw, velocity and tilt: foot_logit). Feet landing on spared tiles never
-        count."""
-        hit = td & (torch.sigmoid(self.foot_logit(S1, g1, xi)) < thr)
+        ``thr``, as the foot landed (its own yaw, velocity and tilt: foot_logit, or ``logit``). Feet landing on
+        spared tiles never count."""
+        hit = td & (torch.sigmoid(self.foot_logit(S1, g1, xi) if logit is None else logit) < thr)
         spared = self.unsafe_spared(g1)
         return (hit if spared is None else hit & ~spared).any(-1)
 
@@ -628,17 +634,18 @@ class LocoMDP:
             return None
         return self.unsafe_skip.nearest(g["fcen"][..., :2]) > 0.5
 
-    def soft_unsafe_touchdown(self, S1, g0, g1, xi, thr_logit: torch.Tensor, temp: float = UNSAFE_TEMP) -> torch.Tensor:
+    def soft_unsafe_touchdown(self, S1, g0, g1, xi, thr_logit: torch.Tensor, temp: float = UNSAFE_TEMP,
+                              logit=None) -> torch.Tensor:  # fmt: skip
         """unsafe_touchdown for imagination (..., in [0, 1]): per foot the soft touchdown relu(contact(g1) -
         contact(g0)) x sigmoid((logit(thr) - logit) / temp), combined over the feet as independent ends. A full
         touchdown spread over two imagined steps keeps 1/4 of the rollout alive, as a soft fall does; the gradient
         reaches the foot's position (the label model's patch) and its landing velocity and tilt. ``thr_logit`` -inf: 0.
-        """
+        ``logit``: S1's foot_logit, if at hand."""
         td = torch.relu(self.foot_contact(g1) - self.foot_contact(g0))
         spared = self.unsafe_spared(g1)
         if spared is not None:
             td = td * (~spared).to(td.dtype)
-        z = (thr_logit - self.foot_logit(S1, g1, xi)) / temp
+        z = (thr_logit - (self.foot_logit(S1, g1, xi) if logit is None else logit)) / temp
         keep = 1 - td * torch.sigmoid(
             z
         )  # (..., 2): the product written out (torch.prod's backward syncs with the host)

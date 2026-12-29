@@ -50,6 +50,8 @@ class ReplayBuffer:
     def __init__(self, T: int, N: int, device: str):
         self.T, self.N, self.device = T, N, device
         self.data = {}
+        if "ff" in FIELDS:  # the feet's forces (sole.policy.forces)
+            self.WINDOW_KEYS = (*self.WINDOW_KEYS, "ff")
         for k, (shape, dt) in FIELDS.items():
             shp = (T, N) + ((shape,) if isinstance(shape, int) else shape)
             self.data[k] = torch.zeros(shp, dtype=dt, device=device)

@@ -84,3 +84,11 @@ def test_preset_matches_released_run(parse, preset):
         if not same:
             wrong.append((k, new.get(k, "<removed>"), v))
     assert not wrong, wrong
+
+
+def test_presets_optimizer_and_schedules(parse):
+    assert parse([]).muon and not parse(["--adam"]).muon
+    assert not parse(["--preset", "natural_gait"]).muon  # the released fine-tune goes on with an Adam run's optimizers
+    a = parse(["--preset", "smooth"])
+    assert a.unsafe_imag_only and a.term_unsafe == 0.5 and a.horizon == 48 and a.w_foot_force == -2.0
+    assert not parse([]).unsafe_imag_only and parse([]).w_foot_force == 0.0

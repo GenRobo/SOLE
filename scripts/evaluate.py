@@ -102,6 +102,11 @@ parser.add_argument(
     default=True,
     help="end a rollout once no robot's result can change",
 )
+parser.add_argument(
+    "--gait_stats",
+    action="store_true",
+    help="also how the robots walk: how hard the feet land, the joints' accelerations, how much the upper body sways",
+)
 dep = parser.add_argument_group("deploy check (one seed, one randomization set)")
 dep.add_argument("--perc_ideal", action="store_true", help="noise-free simulated sensors")
 dep.add_argument("--parity", action="store_true", help="also run the deployed policy runtime and report its gap")
@@ -142,6 +147,7 @@ from sole.deploy.runtime import DEPTH_MOUNT, LIDAR_MOUNT, PerceptionRuntime, Pol
 from sole.deploy.sim2sim_score import cmd_success, cmd_update
 from sole.encoder.online import OnlinePerception
 from sole.encoder.sensors import mount
+from sole.policy.forces import LandingStats, SwayStats
 from sole.policy.mdp import PROPRIO_DIM, LocoMDP, LocoRewardCfg, head_grid, heading
 from sole.policy.networks import Policy, QueryHead
 from sole.policy.sim import DR_FULL, DR_LITE, DR_NONE, LocoSim, make_sim
@@ -223,6 +229,7 @@ def evaluate(seed: int, present: list, only: list | None):
         num_rows=T_ROWS,
         num_cols=T_COLS,
         terrain_kw=terrain_kw,
+        foot_forces=args.gait_stats,
         **dr_kw,
     )
     if args.crossable:
@@ -259,6 +266,7 @@ def evaluate(seed: int, present: list, only: list | None):
     )
     if G > 1:  # every set's robots scan at the phases of a single set's run
         online.phase = (torch.arange(N, device=dev) % NC) % online.period
+    torch.manual_seed(seed)  # every policy starts from the same poses and draws of the dynamics
     env.reset(ids)
     env.sim.forward() if hasattr(env.sim, "forward") else None
     env.scene.update(0.0)
@@ -283,6 +291,8 @@ def evaluate(seed: int, present: list, only: list | None):
     dist = torch.zeros(N, device=dev)
     fh_sum, fh_n = torch.zeros(N, device=dev), torch.zeros(N, device=dev)  # touchdowns vs the predicted footholds
     prev_con = torch.ones(N, 2, dtype=torch.bool, device=dev)
+    landings = LandingStats(N, NC, dev) if args.gait_stats else None
+    sway = SwayStats(N, NC, dev, mdp.waist_idx, mdp.arm_idx, mdp.default_q) if args.gait_stats else None
     plan_hist = []  # (lookups as footholds, foot in the air) of the last --fh_lag steps
     parity_gap, perc_gap, patch_gap = [], [], []
     dump = {"pol": [], "perc": []}
@@ -307,6 +317,8 @@ def evaluate(seed: int, present: list, only: list | None):
         tp = env.robot.data.body_link_pose_w.torch[:, env.torso_id]
         online.keep = [] if args.perc_parity else None
         R_torso = quat_to_mat(torch.cat((tp[:, 6:7], tp[:, 3:6]), -1))
+        if args.gait_stats:
+            sway.add(S[1], R_torso, S[4], ~(fell | reached), 0.02)
         online.step(env.hm, S[0], R_torso, heading(S[1]), torch.full((N,), t == 0, device=dev))
         pmap = online.current()
         if args.perc_parity:  # each scan's points back in their sensor frames, through the deployed encoder
@@ -435,6 +447,9 @@ def evaluate(seed: int, present: list, only: list | None):
         td = out["contact1"] & ~prev_con & ~(fell | reached)[:, None] & air
         fh_sum += torch.where(td, (out["foot1"] - targets).norm(dim=-1), 0.0).sum(-1)
         fh_n += td.sum(-1)
+        if args.gait_stats:
+            live = ~(fell | reached | out["term"])
+            landings.add(out["ff"], out["contact1"] & ~prev_con, (S1[5] - S[5]) / 0.02, live)
         prev_con = out["contact1"]
         fell |= out["term"] & ~reached
         fell_tile, fell_cmd, crossed, t_cross, on_rim, t_rim = cmd_update(
@@ -523,10 +538,23 @@ def evaluate(seed: int, present: list, only: list | None):
             f"strict success {np.mean([v['success_strict'] for v in res.values()]):.3f} (no fall before the tile's rim, fall there "
             f"{np.mean([v['fall_tile'] for v in res.values()]):.3f}), touchdown error {float(g_fh_sum.sum() / g_fh_n.sum().clamp(min=1)):.3f} m"
         )
+        if args.gait_stats:
+            x, y = landings.summary(gi), sway.summary(gi)
+            say(
+                f"gait: {x['landings']:.0f} landings, peak force median {x['force_p50']:.2f}, 95th percentile "
+                f"{x['force_p95']:.2f} robot weights; joint acceleration RMS {x['qdd_rms']:.0f} rad/s^2"
+            )
+            say(
+                f"sway: torso on the pelvis roll std {y['torso_roll_std']:.2f}, pitch std {y['torso_pitch_std']:.2f} deg; torso "
+                f"roll and pitch rate RMS {y['torso_rate_rms']:.3f} rad/s; waist {y['waist_dev']:.2f}, arms {y['arm_dev']:.2f} "
+                "deg from the default pose (mean per joint)"
+            )
         if args.out:
             base = f"{args.out}{'_quick' if args.quick else '' if grp == 'none' else '_dr' + grp}_s{seed}"
             os.makedirs(os.path.dirname(os.path.abspath(base)), exist_ok=True)
             result = {"ckpt": args.ckpt, "vx": args.vx, "term_pit_mask": args.term_pit_mask, "cells": res}
+            if args.gait_stats:
+                result["gait"] = {**x, **y}
             with open(base + ".json", "w") as f_:
                 json.dump(result, f_, indent=1)
             with open(base + ".log", "w") as f_:

@@ -5,15 +5,23 @@ simulator's own surface (``terrain.INTERP == "tri"``: two triangles per cell), f
 cells the ray crosses (a march in steps skips thin slats and stone corners). ``raycast_masked`` is the same cast on
 torch's current CUDA stream (CUDA graphs capture it) for a subset of rays, each optionally capped in range: the batched
 scans of the training loop (``fastscan``) use it.
+
+On the simulator's surface the walk skips what cannot be hit: ``peaks`` holds the highest sample of every block of 4 x 4
+and 16 x 16 cells, and a ray that stays above a block's peak crosses the block in one step (maximum mipmaps, Tevs et al.
+2008). Only cells whose block the ray dips into are tested, with the same arithmetic as in the plain walk, so the hit
+is the same number.
 """
 
 from __future__ import annotations
 
 import torch
+import torch.nn.functional as F
 import warp as wp
 
 import sole.terrain.terrain as terrain
 
+BLOCKS = (4, 16)  # cells across the two sizes of blocks whose peaks the walk reads (each a multiple of the last)
+PEAK_MARGIN = 1.0e-4  # [m] a ray skips a block only when it stays this far above the block's peak (rounding)
 RANGE_MAX = 4.0  # [m] rays are cast this far: farther returns fall outside the map grid
 # in the Warp functions below, float(x) / int(x) declares a variable the loop may change (a bare literal is a constant)
 
@@ -69,9 +77,57 @@ def _tri_gap(
     return oz + t * dz - z
 
 
+def block_peaks(h: torch.Tensor, n: int) -> torch.Tensor:
+    """The highest sample of every n x n block of cells of the heightfield ``h`` (rows, columns), the samples on the
+    block's far edges included (a cell's surface lies between its four corners)."""
+    pr, pc = (-(k - 1) % n for k in h.shape)  # whole blocks over the last cells
+    x = F.pad(h[None, None], (0, pc, 0, pr), value=-1.0e30)
+    return F.max_pool2d(x, n + 1, stride=n)[0, 0].contiguous()
+
+
+def peaks(hm) -> tuple[torch.Tensor, torch.Tensor]:
+    """``block_peaks`` of ``hm`` at BLOCKS, made once per height map (kept on it; ``hm.h`` is not changed in place)."""
+    if getattr(hm, "_peaks_of", None) is not hm.h:
+        a = block_peaks(hm.h, BLOCKS[0])
+        hm._peaks = (a, block_peaks(hm.h, BLOCKS[1]))
+        hm._peaks_of = hm.h
+    return hm._peaks
+
+
+@wp.func
+def _climb(c: int, r: int, ux: int, uy: int) -> int:
+    """After a step into cell (r, c): 2 or 1 where the ray may just have entered a block of that size, else 0."""
+    n1 = wp.static(BLOCKS[0])
+    n2 = wp.static(BLOCKS[1])
+    fc = c + 1 - ux  # the first cell of a block on the way: a multiple of its size, or one less going down
+    fr = r + 1 - uy
+    if fc % n2 == 0 or fr % n2 == 0:
+        return 2
+    if fc % n1 == 0 or fr % n1 == 0:
+        return 1
+    return 0
+
+
+@wp.func
+def _peak(p1: wp.array2d[float], p2: wp.array2d[float], level: int, r: int, c: int) -> float:
+    if level == 2:
+        return p2[r, c]
+    return p1[r, c]
+
+
+@wp.func
+def _edge_t(i: int, up: int, x0: float, dx: float, o: float, d: float) -> float:
+    """The range at which a ray crosses the far edge of cell ``i`` along one axis (``up``: it moves to higher cells)."""
+    if up != 0:
+        return (x0 + float(i) * dx + dx - o) / d
+    return (x0 + float(i) * dx - o) / d
+
+
 @wp.func
 def _tri_hit(
     h: wp.array2d[float],
+    p1: wp.array2d[float],
+    p2: wp.array2d[float],
     x0: float,
     y0: float,
     dx: float,
@@ -115,7 +171,42 @@ def _tri_hit(
         t0 = ta
         c = wp.clamp(int(wp.floor((o[0] + (t0 + 1.0e-6) * d[0] - x0) / dx)), 0, nc - 2)
         r = wp.clamp(int(wp.floor((o[1] + (t0 + 1.0e-6) * d[1] - y0) / dy)), 0, nr - 2)
+        ux = int(d[0] > 0.0)
+        uy = int(d[1] > 0.0)
+        level = int(2)  # noqa: UP018
         while hit < 0.0:
+            if level > 0:  # the block of cells around (r, c): cross it at once if the ray stays above its peak
+                n = wp.where(level == 2, wp.static(BLOCKS[1]), wp.static(BLOCKS[0]))
+                bc = c // n
+                br = r // n
+                top = _peak(p1, p2, level, br, bc)
+                ec = wp.where(ux != 0, wp.min(bc * n + n, nc - 1) - 1, bc * n)  # the block's last cell on the way
+                er = wp.where(uy != 0, wp.min(br * n + n, nr - 1) - 1, br * n)
+                bx = float(1.0e30)  # noqa: UP018
+                by = float(1.0e30)  # noqa: UP018
+                if d[0] != 0.0:
+                    bx = _edge_t(ec, ux, x0, dx, o[0], d[0])
+                if d[1] != 0.0:
+                    by = _edge_t(er, uy, y0, dy, o[1], d[1])
+                be = wp.min(wp.min(bx, by), tb)
+                if o[2] + d[2] * wp.where(d[2] < 0.0, be, t0) <= top + PEAK_MARGIN:
+                    level = level - 1
+                    continue
+                if be >= tb - 1.0e-6:
+                    break
+                qc = wp.clamp(int(wp.floor((o[0] + be * d[0] - x0) / dx)), bc * n, wp.min(bc * n + n, nc - 1) - 1)
+                qr = wp.clamp(int(wp.floor((o[1] + be * d[1] - y0) / dy)), br * n, wp.min(br * n + n, nr - 1) - 1)
+                if bx <= by + 1.0e-6:
+                    qc = wp.where(ux != 0, ec + 1, ec - 1)
+                if by <= bx + 1.0e-6:
+                    qr = wp.where(uy != 0, er + 1, er - 1)
+                c = qc
+                r = qr
+                if c < 0 or c > nc - 2 or r < 0 or r > nr - 2:
+                    break
+                t0 = be
+                level = 2
+                continue
             xc = x0 + float(c) * dx
             yc = y0 + float(r) * dy
             tx = float(1.0e30)  # noqa: UP018
@@ -170,14 +261,25 @@ def _tri_hit(
             if c < 0 or c > nc - 2 or r < 0 or r > nr - 2:
                 break
             t0 = s1
+            level = _climb(c, r, ux, uy)
     if hit < 0.0 and on and tv >= tmin and tv <= tmax and tv > tb:
         hit = tv
     return hit
 
 
+def _peaks_or_none(hm):
+    """``peaks`` where the cast reads them (the simulator's surface), else two empty arrays."""
+    if terrain.INTERP == "tri":
+        return peaks(hm)
+    e = hm.h.new_zeros(1, 1)
+    return e, e
+
+
 @wp.kernel
 def _raycast(
     h: wp.array2d[float],
+    p1: wp.array2d[float],
+    p2: wp.array2d[float],
     x0: float,
     y0: float,
     dx: float,
@@ -200,7 +302,7 @@ def _raycast(
     prev = tmin
     hit = float(-1.0)  # noqa: UP018
     if tri != 0:
-        hit = _tri_hit(h, x0, y0, dx, dy, void_z, o, d, tmin, tmax)
+        hit = _tri_hit(h, p1, p2, x0, y0, dx, dy, void_z, o, d, tmin, tmax)
         t = tmax + 1.0
     while t <= tmax:
         p = o + d * t
@@ -256,6 +358,7 @@ def raycast(
         device=str(d.device),
         inputs=[
             wp.from_torch(h),
+            *(wp.from_torch(p) for p in _peaks_or_none(hm)),
             float(hm.x0),
             float(hm.y0),
             float(hm.dx),
@@ -277,6 +380,8 @@ def raycast(
 @wp.kernel
 def _raycast_masked(
     h: wp.array2d[float],
+    p1: wp.array2d[float],
+    p2: wp.array2d[float],
     x0: float,
     y0: float,
     dx: float,
@@ -311,7 +416,7 @@ def _raycast_masked(
     prev = tmin
     hit = float(-1.0)  # noqa: UP018
     if tri != 0:
-        hit = _tri_hit(h, x0, y0, dx, dy, void_z, o, d, tmin, tmax)
+        hit = _tri_hit(h, p1, p2, x0, y0, dx, dy, void_z, o, d, tmin, tmax)
         t = tmax + 1.0
     while t <= tmax:
         p = o + d * t
@@ -378,6 +483,7 @@ def raycast_masked(
         stream=stream,
         inputs=[
             wp.from_torch(h),
+            *(wp.from_torch(p) for p in _peaks_or_none(hm)),
             float(hm.x0),
             float(hm.y0),
             float(hm.dx),

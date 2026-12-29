@@ -11,6 +11,7 @@ import torch
 import sole.policy.mdp as mdp
 import sole.policy.mirror as mirror
 import sole.policy.task as task
+from sole.affordance.label_model import LabelModel
 from sole.policy.replay import FIELDS, ReplayBuffer
 from sole.robot.g1 import G1_JOINT_NAMES, _kd, _kp, action_scale, default_joint_pos_list, motor_of
 from sole.robot.kinematics import G1Kinematics
@@ -41,8 +42,7 @@ SOLE = {
 }
 
 
-@pytest.fixture(scope="module")
-def loco():
+def _loco(cfg: dict) -> mdp.LocoMDP:
     kin = G1Kinematics("cpu")
     h = torch.zeros(161, 161)
     h[:, 100:] = 0.2  # a step at x = 1.5 m
@@ -52,7 +52,12 @@ def loco():
     kd = torch.tensor([_kd(motor_of(n)[2]) for n in G1_JOINT_NAMES])
     eff = torch.tensor([motor_of(n)[0] for n in G1_JOINT_NAMES])
     alpha = torch.tensor([action_scale(n) for n in G1_JOINT_NAMES])
-    return mdp.LocoMDP(kin, hm, q0, kp, kd, alpha, eff, task.reward_cfg(SOLE))
+    return mdp.LocoMDP(kin, hm, q0, kp, kd, alpha, eff, task.reward_cfg(cfg))
+
+
+@pytest.fixture(scope="module")
+def loco():
+    return _loco(SOLE)
 
 
 def _standing(m: mdp.LocoMDP, B: int = 8):
@@ -79,6 +84,46 @@ def test_standing_robot(loco):
     # standing as commanded: full tracking, heading held, nothing else much
     assert torch.allclose(t["lin"], torch.ones(8)) and torch.allclose(t["yaw"], torch.ones(8))
     assert (r <= loco.max_step_reward(loco.cfg) + 1e-6).all()
+
+
+def test_label_shared(loco, monkeypatch):
+    """The label computed once and handed to the hazard and to the unsafe touchdown: the same values and gradients."""
+    torch.manual_seed(0)
+    monkeypatch.setattr(loco, "stab", None), monkeypatch.setattr(loco, "hm_stab", None)
+    loco.set_stability(LabelModel())
+    S, a, cmd = _standing(loco), torch.randn(8, 29), torch.zeros(8, 3)
+    xi, g0, thr = torch.zeros(8, mdp.XI_DIM), loco.geometry(S), torch.tensor(0.0)
+    S = (S[0] + 0.02 * torch.rand(8, 3), S[1], torch.randn(8, 3), *S[3:])
+    out = []
+    for shared in (False, True):
+        X = [x.clone().requires_grad_(True) for x in S]
+        g = loco.geometry(X)
+        fl = loco.foot_logit(X, g, xi) if shared else None
+        r = loco.reward(S, X, g, a, a, cmd, xi, logit=fl)
+        d = loco.soft_unsafe_touchdown(X, g0, g, xi, thr, logit=fl)
+        td = torch.ones(8, 2, dtype=torch.bool)
+        hard = loco.unsafe_touchdown(X, g, xi, td, 0.5, fl)
+        grads = torch.autograd.grad(r.sum() + d.sum(), X, allow_unused=True)
+        out.append([r, d, hard] + [torch.zeros(1) if x is None else x for x in grads])
+    for x, y in zip(*out):
+        assert torch.allclose(x.float(), y.float(), atol=1e-5, rtol=1e-4)
+
+
+def test_upper_scale_is_the_upper_terms_share():
+    """train_policy --upper_ramp: at 0 the reward without the upper-body terms, at a half half-way."""
+    base = _loco({**SOLE})
+    m = _loco({**SOLE, "w_torso_sway": -0.2, "w_waist_l1": -1.0, "w_arm_l1": -0.1})
+    torch.manual_seed(0)
+    p, R, v, w, q, qd = _standing(m)
+    S = (p, R, v, 0.5 * torch.randn(8, 3), q + 0.2 * torch.randn(8, 29), torch.randn(8, 29))
+    a, cmd, xi = torch.zeros(8, 29), torch.zeros(8, 3), torch.zeros(8, mdp.XI_DIM)
+    r = lambda k: k.reward(S, S, k.geometry(S), a, a, cmd, xi)
+    on, off = r(m), r(base)
+    assert (on < off - 1e-6).all()
+    m.upper_scale.fill_(0.0)
+    assert torch.allclose(r(m), off, atol=1e-6)
+    m.upper_scale.fill_(0.5)
+    assert torch.allclose(r(m), (on + off) / 2, atol=1e-5)
 
 
 def test_feature_sizes(loco):
@@ -117,6 +162,7 @@ def test_head_grid_and_task():
     with pytest.raises(ValueError):
         task.check({"w_pull": -1.0})
     assert task.resolved(SOLE)["term_unsafe"]["threshold"] == 0.5
+    assert task.resolved({**SOLE, "unsafe_imag_only": True})["term_unsafe"]["imag_only"]
 
 
 def test_replay_footholds():

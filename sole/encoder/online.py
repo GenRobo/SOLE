@@ -20,6 +20,7 @@ import math
 
 import torch
 import torch.nn.functional as F
+import warp as wp
 
 import sole.encoder.fastscan as fastscan
 from sole.affordance.label_model import NOMINAL_COND, NOMINAL_PELVIS, nominal_affordance
@@ -54,6 +55,14 @@ def _sig_up(c: torch.Tensor) -> torch.Tensor:
     """Half-resolution sigma (B, 1, ~CX/2, ~CY/2) -> the crop grid (B, CX, CY). Sigma is smooth, and a third
     full-resolution channel in the ring would hold another ~4.6 GB at 4096 robots."""
     return F.interpolate(c, size=(CX, CY), mode="bilinear", align_corners=False)[:, 0]
+
+
+@wp.kernel(enable_backward=False)
+def _take_rows(take: wp.array[wp.bool], slot: wp.array[wp.int64], queue: wp.array3d[float], out: wp.array2d[float]):
+    """out[i] = queue[slot[i], i] in the rows ``take``."""
+    i, k = wp.tid()
+    if take[i]:
+        out[i, k] = queue[int(slot[i]), i, k]
 
 
 def _index(d: dict, ids) -> dict:
@@ -652,6 +661,16 @@ class OnlinePerception:
         rows = self._rows
 
         def take(cur, pend):
+            if cur.is_cuda and cur.dim() > 1:  # the maps: only the rows of the robots that get a new one
+                wp.launch(
+                    _take_rows,
+                    dim=(len(rows), cur[0].numel()),
+                    device=str(cur.device),
+                    stream=wp.stream_from_torch(torch.cuda.current_stream(cur.device)),
+                    inputs=[wp.from_torch(r, dtype=wp.bool), wp.from_torch(qb), wp.from_torch(pend.flatten(2))],
+                    outputs=[wp.from_torch(cur.flatten(1))],
+                )
+                return
             cur.copy_(torch.where(r.view(-1, *([1] * (cur.dim() - 1))), pend[qb, rows], cur))
 
         take(self._mu, self.pend_mu)

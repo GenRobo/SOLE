@@ -1,5 +1,5 @@
-"""Configuration of the policy trainer: the settings shared by every run, the three presets of the paper and the
-command line (scripts/train_policy.py).
+"""Configuration of the policy trainer: the settings shared by every run, the presets (the paper's three
+and a one-run smooth gait) and the command line (scripts/train_policy.py).
 
 Every run's arguments are saved with its checkpoints under these names, which evaluation and export read.
 """
@@ -105,6 +105,20 @@ PRESETS["natural_gait"] = {
     "critic_warmup": 200,
     "iterations": 3000,
     "gait_window": 200,
+    "muon": False,  # as the released fine-tune, which continues the optimizers of an Adam run
+}
+# a smooth walk from scratch in one run: soft landings, a steady upper body. The simulator ends episodes on falls only
+# (the touchdown rule acts in imagination), and the terms that shape the gait come in once the robot walks
+PRESETS["smooth"] = {
+    **PRESETS["sole"],
+    "horizon": 48,
+    "unsafe_imag_only": True,
+    "w_foot_force": -2.0,
+    "foot_force_ramp": "10000,16000",
+    "w_torso_sway": -0.2,
+    "w_waist_l1": -1.0,
+    "w_arm_l1": -0.1,
+    "upper_ramp": "10000,16000",
 }
 
 
@@ -164,6 +178,13 @@ def build_parser(description: str = "") -> argparse.ArgumentParser:
         help="A,B: the threshold is 0.2 until iteration A, then rises linearly to --term_unsafe at B",
     )
     met.add_argument("--term_unsafe_skip", type=str, help="terrain kinds whose touchdowns never end an episode")
+    met.add_argument(
+        "--unsafe_imag_only",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="with --term_unsafe: its touchdown rule ends imagined rollouts only (softly); the simulator ends episodes on "
+        "falls alone and counts the rule's touchdowns (curve unsafe_td)",
+    )
     met.add_argument("--w_hazard", type=float, help="per standing foot and second on low-affordance ground")
     gait = p.add_argument_group("natural gait")
     gait.add_argument(
@@ -181,6 +202,26 @@ def build_parser(description: str = "") -> argparse.ArgumentParser:
         ("w_arm_l1", "arm joints away from the default pose"),
     ):
         gait.add_argument(f"--{name}", type=float, default=0.0, help=f"per second: {what}")
+    gait.add_argument(
+        "--upper_ramp",
+        type=str,
+        default="",
+        help="A,B: --w_torso_sway, --w_waist_l1 and --w_arm_l1 rise linearly from 0 at iteration A to their values at B "
+        "(empty: at their values from the start)",
+    )
+    gait.add_argument(
+        "--w_foot_force",
+        type=float,
+        default=0.0,
+        help="per second, imagination only: each foot's peak contact force above 1.2 robot weights, as an estimator "
+        "learned from the simulator's contact forces predicts it (sole.policy.forces)",
+    )
+    gait.add_argument(
+        "--foot_force_ramp",
+        type=str,
+        default="0,0",
+        help="A,B: --w_foot_force rises linearly from 0 at iteration A to its value at B",
+    )
     hp = p.add_argument_group("training")
     hp.add_argument("--buffer_steps", type=int, default=1000, help="replay buffer length per robot")
     hp.add_argument("--utd", type=float, default=0.4, help="updates per collected step")
@@ -191,6 +232,14 @@ def build_parser(description: str = "") -> argparse.ArgumentParser:
     hp.add_argument("--pi_batch", type=int, default=4096, help="imagined rollouts per policy update")
     hp.add_argument("--pi_updates", type=int, default=2, help="policy updates per iteration")
     hp.add_argument("--lr", type=float, default=2e-4)
+    opt = hp.add_mutually_exclusive_group()
+    opt.add_argument(
+        "--muon",
+        action="store_true",
+        default=True,
+        help="Muon trains the hidden matrices of the policy and the dynamics model, Adam the rest (default)",
+    )
+    opt.add_argument("--adam", dest="muon", action="store_false", help="Adam trains everything, as in the paper")
     hp.add_argument("--q_lr", type=float, default=1e-3, help="query head")
     hp.add_argument("--lr_decay_iters", type=int, default=0, help="cosine schedule length (0: --iterations)")
     hp.add_argument("--gamma", type=float, default=0.99)

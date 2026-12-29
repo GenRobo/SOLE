@@ -253,5 +253,6 @@ def resolved(a: dict, mdp: LocoMDP | None = None) -> dict:
             "threshold": get(a, "term_unsafe"),
             "ramp": get(a, "term_unsafe_ramp"),
             "start": UNSAFE_START,
+            "imag_only": bool(a.get("unsafe_imag_only", False)),
         }
     return out
